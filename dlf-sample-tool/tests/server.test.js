@@ -1,0 +1,286 @@
+/**
+ * End-to-end tests of Code.gs + Lib.gs running against the in-memory Apps Script mock.
+ * The clock is fixed at 13 Nov 2026 10:00 IST so codes and due dates are predictable.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadApp } = require('./gas-mock');
+
+const NOW = new Date('2026-11-13T10:00:00+05:30');
+
+function fresh() {
+  const env = loadApp({ now: () => NOW });
+  const out = env.ctx.setup();
+  const m = /username: admin\s+temporary password: (\S+)/.exec(out);
+  assert.ok(m, 'setup prints the admin temp password');
+  let token = env.ok(null, 'login', { username: 'admin', password: m[1] }).token;
+  const blocked = env.api(token, 'dashboard', {});
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /change your password/);
+  env.ok(token, 'changePassword', { current: m[1], next: 'AdminPass123' });
+  env.admin = token;
+  env.login = (u, temp, next) => {
+    const t = env.ok(null, 'login', { username: u, password: temp }).token;
+    env.ok(t, 'changePassword', { current: temp, next: next || 'Password123' });
+    return t;
+  };
+  return env;
+}
+
+function seedBasics(env) {
+  const save = (master, record) => env.ok(env.admin, 'masterSave', { master, record, isNew: true });
+  save('locations', { Code: 'a', 'Location Name': 'Test Club One', Company: 'Test Company Ltd', 'Contact Person': 'Chef X', 'Contact Mobile': '9876543210', Active: 'Yes' });
+  save('locations', { Code: 'B', 'Location Name': 'Test Club Two', Company: 'Test Company Ltd', Active: 'Yes' });
+  save('staff', { Name: 'Collector One', Role: 'Collector', Active: 'Yes' });
+  const users = {};
+  for (const [u, roles] of [['booker', ['Booking']], ['analyst', ['Analyst']], ['reviewer', ['Reviewer']], ['viewer', ['Viewer']]]) {
+    const r = env.ok(env.admin, 'userSave', { username: u, fullName: u.toUpperCase(), roles, active: true, isNew: true });
+    users[u] = env.login(u, r.tempPassword);
+  }
+  return users;
+}
+
+const lineFood = { typeCode: 'FD', details: 'Dal Tadka', quantity: '150', unit: 'g', packaging: 'Sampling Nasco Bag', batchNo: 'B12', mfgDate: '2026-11-12', expDate: '2026-11-14' };
+const lineWater = { typeCode: 'WT', category: 'Drinking Water', details: 'Kitchen RO', quantity: '250', unit: 'ml', packaging: 'Plastic Container' };
+const lineSwab = { typeCode: 'SW', category: 'Hand Swab', details: 'Hand swab – staff 1', quantity: '1', unit: 'unit', packaging: 'Swab' };
+
+test('setup creates tabs, seeds masters, hides private tabs, is re-runnable', () => {
+  const env = fresh();
+  const names = env.active.getSheets().map((s) => s.name);
+  for (const n of ['Settings', 'Users', 'M_Locations', 'M_SampleTypes', 'M_Specs', 'Samples', 'Results', 'Audit', 'Counters']) assert.ok(names.includes(n), n);
+  assert.ok(!names.includes('Sheet1'));
+  assert.equal(env.sheet('Users').hidden, true);
+  assert.equal(env.rows('M_SampleTypes').length, 4);
+  assert.equal(env.rows('M_Specs').length, 9);
+  assert.ok(env.rows('M_Specs').every((s) => s['Limit Type'] === ''), 'limits start blank');
+  const hash = env.rows('Users')[0]['Password Hash'];
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  // re-run keeps data and does not duplicate
+  env.ctx.setup();
+  assert.equal(env.rows('M_SampleTypes').length, 4);
+  assert.equal(env.rows('Users').length, 1);
+  assert.equal(env.rows('Settings').length, 11);
+});
+
+test('login protection, sessions and roles', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  assert.equal(env.api('bogus', 'dashboard').error, 'SESSION_EXPIRED');
+  for (let i = 0; i < 5; i++) assert.match(env.api(null, 'login', { username: 'viewer', password: 'wrong' }).error, /Invalid/);
+  assert.match(env.api(null, 'login', { username: 'viewer', password: 'Password123' }).error, /Too many failed attempts/);
+  assert.match(env.api(users.viewer, 'createBooking', {}).error, /role does not allow/);
+  assert.match(env.api(users.booker, 'saveResults', { items: [] }).error, /role does not allow/);
+  assert.match(env.api(users.analyst, 'masterSave', {}).error, /role does not allow/);
+  assert.equal(env.api(users.viewer, 'summary', { kind: 'daily' }).ok, true);
+  // weak password rejected
+  const r = env.ok(env.admin, 'userSave', { username: 'temp1', fullName: 'T', roles: ['Viewer'], active: true, isNew: true });
+  const t = env.ok(null, 'login', { username: 'temp1', password: r.tempPassword }).token;
+  assert.match(env.api(t, 'changePassword', { current: r.tempPassword, next: 'short' }).error, /at least 8/);
+  // admin cannot lock themselves out
+  assert.match(env.api(env.admin, 'userSave', { username: 'admin', fullName: 'A', roles: ['Viewer'], active: true }).error, /own Admin role/);
+  // logout ends session
+  env.ok(users.viewer, 'logout');
+  assert.equal(env.api(users.viewer, 'dashboard').error, 'SESSION_EXPIRED');
+});
+
+test('booking: validation, codes, sequence, formula safety', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  const header = { bookingDate: '2026-11-13', locationCode: 'A', concernedPerson: 'Chef X', mobile: '+91 98765 43210', collectedBy: 'Collector One', remarks: '' };
+
+  let r = env.api(users.booker, 'createBooking', Object.assign({}, header, { bookingDate: '2026-11-14', mobile: '12345', lines: [Object.assign({}, lineWater, { category: '' })] }));
+  assert.equal(r.ok, false);
+  assert.match(r.error, /future/);
+  assert.match(r.error, /10-digit/);
+  assert.match(r.error, /choose a Water category/);
+  r = env.api(users.booker, 'createBooking', Object.assign({}, header, { bookingDate: '2026-11-01', lines: [lineFood] }));
+  assert.match(r.error, /at most 7 day/);
+  r = env.api(users.booker, 'createBooking', Object.assign({}, header, { collectedBy: 'Somebody', lines: [lineFood] }));
+  assert.match(r.error, /collected/);
+
+  const b1 = env.ok(users.booker, 'createBooking', Object.assign({}, header, { lines: [lineFood, lineWater, Object.assign({}, lineSwab, { details: '=HYPERLINK("http://x")' })] }));
+  assert.equal(b1.bookingId, 'BK-261113-001');
+  assert.deepEqual(b1.codes, ['DLF/A/261113/FD/00001', 'DLF/A/261113/WT/00002', 'DLF/A/261113/SW/00003']);
+  const b2 = env.ok(users.booker, 'createBooking', Object.assign({}, header, { locationCode: 'B', bookingDate: '2026-11-12', lines: [lineWater] }));
+  assert.equal(b2.bookingId, 'BK-261112-001');
+  assert.deepEqual(b2.codes, ['DLF/B/261112/WT/00004']);
+  assert.deepEqual(env.active.formulaWrites, [], 'no user text was written as a formula');
+
+  const rows = env.rows('Samples');
+  assert.equal(rows.length, 4);
+  assert.equal(rows[2]['Sample Details'], '=HYPERLINK("http://x")');
+  assert.equal(rows[0].Mobile, '9876543210');
+  assert.equal(rows[0]['Batch No'], 'B12');
+  assert.equal(rows[1]['Batch No'], '', 'water has no batch fields');
+  const s = env.ok(users.viewer, 'getSample', { code: 'DLF/A/261113/FD/00001' }).sample;
+  assert.equal(s.dueDate, '2026-11-18');
+  assert.equal(s.status, 'Booked');
+  assert.equal(s.mfgDate, '2026-11-12');
+
+  // template change affects only new samples; yearly reset starts a new counter
+  env.ok(env.admin, 'settingsSave', { values: { 'Sample Code Template': 'DLF-{YY}-{TYPE}-{SEQ}', 'Sequence Reset': 'Yearly', 'Sequence Digits': '4' } });
+  const b3 = env.ok(users.booker, 'createBooking', Object.assign({}, header, { lines: [lineWater] }));
+  assert.deepEqual(b3.codes, ['DLF-26-WT-0001']);
+  assert.match(env.api(env.admin, 'settingsSave', { values: { 'Sample Code Template': 'X-{TYPE}' } }).error, /\{SEQ\}/);
+});
+
+test('results → review → report, with limits from masters', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  const header = { bookingDate: '2026-11-13', locationCode: 'A', concernedPerson: 'Chef X', mobile: '', collectedBy: 'Collector One' };
+  const { codes } = env.ok(users.booker, 'createBooking', Object.assign({}, header, { lines: [lineFood, lineWater, lineWater, lineSwab] }));
+  const [food, w1, w2, swab] = codes;
+
+  // No limits yet → auto "Review"
+  let pr = env.ok(users.analyst, 'pendingResults', { typeCode: 'WT' });
+  assert.equal(pr.rows.length, 2);
+  assert.deepEqual(pr.specs.map((x) => x.paramCode), ['COLI', 'ECOLI']);
+  assert.deepEqual(pr.counts.WT, { booked: 2, entered: 0 });
+  let sr = env.ok(users.analyst, 'saveResults', { items: [{ code: w1, values: { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } } }] });
+  assert.equal(sr.saved[0].auto, 'Review');
+
+  // Admin sets limits (validation first)
+  const spec = (st, p, extra) => Object.assign({ 'Sample Type': st, Parameter: p, Mandatory: 'Yes', Active: 'Yes' }, extra);
+  let bad = env.api(env.admin, 'masterSave', { master: 'specs', record: spec('WT', 'COLI', { 'Result Type': 'Qualitative', Options: 'Absent|Present', 'Limit Type': 'Allowed Values', 'Allowed Values': 'Nil' }) });
+  assert.match(bad.error, /not one of the Options/);
+  bad = env.api(env.admin, 'masterSave', { master: 'specs', record: spec('FD', 'TPC', { 'Result Type': 'Numeric', 'Limit Type': 'Max' }) });
+  assert.match(bad.error, /Enter the Max limit/);
+  env.ok(env.admin, 'masterSave', { master: 'specs', record: spec('WT', 'COLI', { 'Result Type': 'Qualitative', Options: 'Absent|Present', 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent', 'Sort Order': 5 }) });
+  env.ok(env.admin, 'masterSave', { master: 'specs', record: spec('WT', 'ECOLI', { 'Result Type': 'Qualitative', Options: 'Absent|Present', 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent', 'Sort Order': 6 }) });
+  env.ok(env.admin, 'masterSave', { master: 'specs', record: spec('FD', 'TPC', { 'Result Type': 'Numeric', Unit: 'cfu/g', 'Limit Type': 'Max', Max: '100000', 'Sort Order': 1 }) });
+  env.ok(env.admin, 'masterSave', { master: 'specs', record: spec('FD', 'COLI', { 'Result Type': 'Numeric', Unit: 'cfu/g', 'Limit Type': 'Max', Max: '10', 'Sort Order': 2 }) });
+  env.ok(env.admin, 'masterSave', { master: 'specs', record: spec('FD', 'ECOLI', { 'Result Type': 'Qualitative', Options: 'Absent|Present', 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent', 'Sort Order': 3 }) });
+  env.ok(env.admin, 'masterSave', { master: 'specs', record: spec('FD', 'YM', { 'Result Type': 'Numeric', Unit: 'cfu/g', 'Limit Type': 'Report Only', Mandatory: 'No', 'Sort Order': 4 }) });
+  assert.match(env.api(env.admin, 'masterSave', { master: 'specs', record: spec('FD', 'TPC', { 'Result Type': 'Numeric' }), isNew: true }).error, /already exists/);
+
+  // Validation errors are per sample; good rows still save.
+  sr = env.ok(users.analyst, 'saveResults', {
+    items: [
+      { code: food, values: { TPC: { q: '=', v: '2.9', e: '3' }, COLI: { q: '<', v: '10' }, ECOLI: { text: 'Absent' } }, remarks: 'ok' },
+      { code: w2, values: { COLI: { text: 'Present' } } },
+      { code: swab, values: { COLI: { q: '=', v: 'abc' }, ECOLI: { text: 'Absent' } } }
+    ]
+  });
+  assert.deepEqual(sr.saved.map((x) => [x.code, x.auto]), [[food, 'Pass']]);
+  assert.deepEqual(sr.failed.map((x) => x.code), [w2, swab]);
+  assert.match(sr.failed[0].errors.join(), /E\. coli: choose a result/);
+  assert.match(sr.failed[1].errors.join(), /not a number/);
+  assert.match(env.api(users.analyst, 'saveResults', { items: [{ code: food, values: {} }, { code: food, values: {} }] }).error, /appears twice/);
+
+  sr = env.ok(users.analyst, 'saveResults', { items: [{ code: w2, values: { COLI: { text: 'Present' }, ECOLI: { text: 'Absent' } } }, { code: swab, values: { COLI: { q: '<', v: '1' }, ECOLI: { text: 'Absent' } } }] });
+  assert.deepEqual(sr.saved.map((x) => x.auto), ['Fail', 'Review']); // swab has no limits yet
+
+  // Correction before review replaces result rows (no duplicates)
+  env.ok(users.analyst, 'saveResults', { items: [{ code: food, values: { TPC: { q: '=', v: '3.1', e: '3' }, COLI: { q: '<', v: '10' }, ECOLI: { text: 'Absent' }, YM: { q: '<', v: '10' } } }] });
+  const foodRows = env.rows('Results').filter((r) => r['Sample Code'] === food);
+  assert.equal(foodRows.length, 4);
+  assert.equal(foodRows.find((r) => r['Parameter Code'] === 'TPC').Display, '3.1 × 10³');
+  assert.equal(foodRows.find((r) => r['Parameter Code'] === 'YM').Result, 'Info');
+
+  // Review
+  const rv = env.ok(users.reviewer, 'pendingReview', {});
+  assert.equal(rv.rows.length, 4);
+  let ap = env.ok(users.reviewer, 'approve', { items: [{ code: food }, { code: w2, finalResult: 'Pass' }, { code: swab }, { code: w1 }] });
+  assert.deepEqual(ap.approved, [food]);
+  assert.match(ap.failed.find((f) => f.code === w2).error, /reason/);
+  assert.match(ap.failed.find((f) => f.code === swab).error, /Choose Pass or Fail/);
+  ap = env.ok(users.reviewer, 'approve', { items: [{ code: w2 }, { code: swab, finalResult: 'Pass' }] });
+  assert.deepEqual(ap.approved, [w2, swab]);
+  env.ok(users.reviewer, 'sendBack', { code: w1, note: 'Please re-check E. coli' });
+  let s = env.ok(users.viewer, 'getSample', { code: w1 }).sample;
+  assert.equal(s.status, 'Booked');
+  assert.equal(s.reviewNote, 'Please re-check E. coli');
+  pr = env.ok(users.analyst, 'pendingResults', { typeCode: 'WT' });
+  assert.deepEqual(pr.rows[0].values.COLI, { text: 'Absent' }, 'sent-back sample keeps its values for correction');
+
+  // Reported samples are locked for analysts; admin can reopen
+  assert.match(env.ok(users.analyst, 'saveResults', { items: [{ code: food, values: {} }] }).failed[0].errors[0], /no longer be changed/);
+  env.ok(env.admin, 'reopen', { code: w2, reason: 'Typo in result' });
+  s = env.ok(users.viewer, 'getSample', { code: w2 });
+  assert.equal(s.sample.status, 'Results Entered');
+  assert.equal(s.sample.finalResult, '');
+  assert.ok(s.audit.some((a) => a.action === 'Reopened' && /Was Reported Fail/.test(a.details)));
+  env.ok(users.reviewer, 'approve', { items: [{ code: w2 }] });
+
+  // Test report
+  const rep = env.ok(users.viewer, 'testReport', { bookingId: 'BK-261113-001' });
+  assert.equal(rep.samples.length, 4);
+  assert.equal(rep.location.company, 'Test Company Ltd');
+  assert.equal(rep.samples.find((x) => x.code === food).results.length, 4);
+});
+
+test('reject, edit, register, summaries and dashboard', () => {
+  let now = new Date('2026-11-06T10:00:00+05:30');
+  const env = loadApp({ now: () => now });
+  env.ctx.setup();
+  const pwd = /temporary password: (\S+)/.exec(env.logs.join('\n'))[1];
+  env.admin = env.ok(null, 'login', { username: 'admin', password: pwd }).token;
+  env.ok(env.admin, 'changePassword', { current: pwd, next: 'AdminPass123' });
+  env.login = (u, temp) => { const t = env.ok(null, 'login', { username: u, password: temp }).token; env.ok(t, 'changePassword', { current: temp, next: 'Password123' }); return t; };
+  const users = seedBasics(env);
+  const header = { locationCode: 'A', concernedPerson: 'Chef X', collectedBy: 'Collector One' };
+  // Booked on 6 Nov (due 11 Nov) — stays pending → overdue on 13 Nov
+  const old = env.ok(users.booker, 'createBooking', Object.assign({ bookingDate: '2026-11-06' }, header, { lines: [lineWater, lineFood] })).codes;
+  now = NOW;
+  const today = env.ok(users.booker, 'createBooking', Object.assign({ bookingDate: '2026-11-13' }, header, { lines: [lineWater, lineSwab, lineFood] })).codes;
+
+  // edit + reject
+  env.ok(users.booker, 'updateSample', { code: today[0], category: 'Tap Water', details: 'Tap – bakery', quantity: '200', unit: 'ml', packaging: 'Plastic Container', concernedPerson: 'Chef Y', mobile: '', collectedBy: 'Collector One' });
+  const after = env.ok(users.viewer, 'getSample', { code: today[0] });
+  assert.equal(after.sample.details, 'Tap – bakery');
+  assert.ok(after.audit.some((a) => a.action === 'Edited booking' && /quantity/.test(a.details)));
+  assert.match(env.api(users.analyst, 'rejectSample', { code: today[1], reason: 'Other' }).error, /Describe/);
+  env.ok(users.analyst, 'rejectSample', { code: today[1], reason: 'Container damaged / leaking' });
+  assert.match(env.api(users.booker, 'updateSample', { code: today[1] }).error, /awaiting results/);
+
+  // report one sample from today as Pass (no review)
+  env.ok(env.admin, 'settingsSave', { values: { 'Require Review': 'No' } });
+  let sr = env.ok(users.analyst, 'saveResults', { items: [{ code: today[0], values: { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } } }] });
+  assert.match(sr.failed[0].errors[0], /choose Pass or Fail/);
+  sr = env.ok(users.analyst, 'saveResults', { items: [{ code: today[0], values: { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } }, finalResult: 'Pass' }] });
+  assert.equal(sr.saved[0].status, 'Reported');
+
+  const daily = env.ok(users.viewer, 'summary', { kind: 'daily', date: '2026-11-13' });
+  assert.equal(daily.totals.received, 3);
+  assert.equal(daily.totals.rejected, 1);
+  assert.equal(daily.totals.pass, 1);
+  assert.equal(daily.totals.pending, 1);
+  assert.equal(daily.tat.reported, 1);
+  assert.deepEqual(daily.overdue.map((x) => x.code), old);
+  assert.equal(daily.locations.find((l) => l.code === 'A').total, 2);
+  const weekly = env.ok(users.viewer, 'summary', { kind: 'weekly', date: '2026-11-13' });
+  assert.equal(weekly.range.from, '2026-11-09');
+  assert.equal(weekly.totals.received, 3);
+  const monthly = env.ok(users.viewer, 'summary', { kind: 'monthly', date: '2026-11-13' });
+  assert.equal(monthly.totals.received, 5);
+  assert.equal(monthly.daily.length, 30);
+  assert.match(env.api(users.viewer, 'summary', { kind: 'custom', from: '2026-11-13', to: '2026-11-01' }).error, /before/);
+
+  const reg = env.ok(users.viewer, 'register', { from: '2026-11-01', to: '2026-11-30' });
+  assert.equal(reg.total, 5);
+  assert.deepEqual(reg.params.map((p) => p.code), ['COLI', 'ECOLI']);
+  assert.equal(env.ok(users.viewer, 'register', { overdue: true }).total, 2);
+  assert.equal(env.ok(users.viewer, 'register', { q: 'bakery' }).total, 1);
+
+  const dash = env.ok(users.viewer, 'dashboard');
+  assert.equal(dash.bookedToday, 3);
+  assert.equal(dash.reportedToday, 1);
+  assert.equal(dash.overdue, 2);
+  assert.equal(dash.pendingResults, 3);
+});
+
+test('legacy location import picks the latest name per code', () => {
+  const env = fresh();
+  const legacy = env.addSpreadsheet('LEGACY');
+  const list = legacy.insertSheet('Location List');
+  list.data = [['Location', 'Code'], ['Old Co Ltd (North Club)-A', 'A'], ['New Co Ltd (Unit of Group) (North Club)-A', 'A'], ['Other Assn (South Club)-B', 'B']];
+  const bd = legacy.insertSheet('Booking Data');
+  bd.data = [['Go Back'], ['Timestamp', 'Email', 'Location'], ['x', 'y', 'Old Co Ltd (North Club)-A'], ['x', 'y', 'New Co Ltd (Unit of Group) (North Club)-A'], ['x', 'y', 'Other Assn (South Club)-B']];
+  const r = env.ok(env.admin, 'importLegacyLocations', { spreadsheetId: 'LEGACY' });
+  assert.equal(r.added.length, 2);
+  const locs = env.rows('M_Locations');
+  assert.deepEqual(locs.map((l) => [l.Code, l['Location Name'], l.Company]), [['A', 'North Club', 'New Co Ltd (Unit of Group)'], ['B', 'South Club', 'Other Assn']]);
+  assert.equal(env.ok(env.admin, 'importLegacyLocations', { spreadsheetId: 'LEGACY' }).added.length, 0, 're-import adds nothing');
+  const init = env.ok(env.admin, 'init');
+  assert.equal(init.lists.locations.length, 2, 'masters cache refreshed after import');
+});

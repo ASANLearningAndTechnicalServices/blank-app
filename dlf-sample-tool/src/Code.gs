@@ -1,0 +1,1708 @@
+/**
+ * Code.gs — server side of the DLF Sample Tool (Google Apps Script web app).
+ *
+ * All data lives in the spreadsheet this script is bound to. Run "DLF Tool → Setup"
+ * from the spreadsheet menu once; it creates every tab, seeds the generic masters and
+ * prints a temporary password for the first "admin" user.
+ *
+ * The browser talks to the server through one entry point: api(token, action, payloadJson).
+ * Every action checks the user's session and role before it touches data.
+ */
+
+var APP_NAME = 'DLF Sample Tool';
+var APP_VERSION = '1.0.0';
+var ROLES = ['Admin', 'Booking', 'Analyst', 'Reviewer', 'Viewer'];
+var STATUS = { BOOKED: 'Booked', ENTERED: 'Results Entered', REPORTED: 'Reported', REJECTED: 'Rejected' };
+
+// --------------------------------------------------------------------------------------
+// Sheet definitions. Columns not listed under `dates` are stored as plain text.
+// New columns can be appended here later; Setup adds missing headers to existing tabs.
+// --------------------------------------------------------------------------------------
+var SHEETS = {
+  Settings: { cols: ['Key', 'Value', 'Description'] },
+  Users: {
+    cols: ['Username', 'Full Name', 'Email', 'Roles', 'Active', 'Must Change Password', 'Password Hash', 'Salt', 'Last Login', 'Created At'],
+    dates: { 'Last Login': 'datetime', 'Created At': 'datetime' }, hidden: true
+  },
+  M_Locations: { cols: ['Code', 'Location Name', 'Company', 'Address', 'Contact Person', 'Contact Mobile', 'Sort Order', 'Active'] },
+  M_SampleTypes: { cols: ['Code', 'Name', 'TAT Days', 'Default Packaging', 'Default Quantity', 'Default Unit', 'Batch Details', 'Sort Order', 'Active'] },
+  M_SampleCategories: { cols: ['Sample Type', 'Category', 'Sort Order', 'Active'] },
+  M_Parameters: { cols: ['Code', 'Name', 'Method', 'Sort Order', 'Active'] },
+  M_Specs: { cols: ['Sample Type', 'Parameter', 'Result Type', 'Options', 'Unit', 'Limit Type', 'Min', 'Max', 'Allowed Values', 'Mandatory', 'Sort Order', 'Active'] },
+  M_Packaging: { cols: ['Name', 'Sort Order', 'Active'] },
+  M_Units: { cols: ['Name', 'Sort Order', 'Active'] },
+  M_Staff: { cols: ['Name', 'Role', 'Mobile', 'Email', 'Sort Order', 'Active'] },
+  M_RejectReasons: { cols: ['Reason', 'Sort Order', 'Active'] },
+  Samples: {
+    cols: ['Sample Code', 'Booking ID', 'Booking Date', 'Location Code', 'Location Name', 'Company', 'Sample Type Code', 'Sample Type',
+      'Category', 'Sample Details', 'Quantity', 'Unit', 'Packaging', 'Batch No', 'Mfg Date', 'Exp Date', 'Concerned Person', 'Mobile',
+      'Collected By', 'Booking Remarks', 'Due Date', 'Status', 'Auto Result', 'Final Result', 'Override Reason', 'Result Remarks',
+      'Results By', 'Results At', 'Reviewed By', 'Reviewed At', 'Reporting Date', 'Review Note', 'Reject Reason',
+      'Created By', 'Created At', 'Updated By', 'Updated At'],
+    dates: {
+      'Booking Date': 'date', 'Mfg Date': 'date', 'Exp Date': 'date', 'Due Date': 'date', 'Reporting Date': 'date',
+      'Results At': 'datetime', 'Reviewed At': 'datetime', 'Created At': 'datetime', 'Updated At': 'datetime'
+    }
+  },
+  Results: {
+    cols: ['Sample Code', 'Parameter Code', 'Parameter', 'Qualifier', 'Value', 'Exponent', 'Text Result', 'Display', 'Numeric Value',
+      'Unit', 'Limit', 'Result', 'Entered By', 'Entered At'],
+    dates: { 'Entered At': 'datetime' }
+  },
+  Audit: { cols: ['Timestamp', 'User', 'Action', 'Sample Code', 'Details'], dates: { Timestamp: 'datetime' } },
+  Counters: { cols: ['Key', 'Value'], hidden: true }
+};
+
+/** Sample sheet header ↔ JS property names used by the browser. */
+var SAMPLE_FIELDS = [
+  ['code', 'Sample Code'], ['bookingId', 'Booking ID'], ['bookingDate', 'Booking Date'], ['locationCode', 'Location Code'],
+  ['locationName', 'Location Name'], ['company', 'Company'], ['typeCode', 'Sample Type Code'], ['typeName', 'Sample Type'],
+  ['category', 'Category'], ['details', 'Sample Details'], ['quantity', 'Quantity'], ['unit', 'Unit'], ['packaging', 'Packaging'],
+  ['batchNo', 'Batch No'], ['mfgDate', 'Mfg Date'], ['expDate', 'Exp Date'], ['concernedPerson', 'Concerned Person'],
+  ['mobile', 'Mobile'], ['collectedBy', 'Collected By'], ['bookingRemarks', 'Booking Remarks'], ['dueDate', 'Due Date'],
+  ['status', 'Status'], ['autoResult', 'Auto Result'], ['finalResult', 'Final Result'], ['overrideReason', 'Override Reason'],
+  ['resultRemarks', 'Result Remarks'], ['resultsBy', 'Results By'], ['resultsAt', 'Results At'], ['reviewedBy', 'Reviewed By'],
+  ['reviewedAt', 'Reviewed At'], ['reportingDate', 'Reporting Date'], ['reviewNote', 'Review Note'], ['rejectReason', 'Reject Reason'],
+  ['createdBy', 'Created By'], ['createdAt', 'Created At'], ['updatedBy', 'Updated By'], ['updatedAt', 'Updated At']
+];
+
+// --------------------------------------------------------------------------------------
+// Masters (editable from the Masters screen). `ref` fields must match an active record
+// in another master; `key` fields identify a record and cannot be changed after creation.
+// --------------------------------------------------------------------------------------
+var CODE_PATTERN = '^[A-Z0-9]{1,6}$';
+var MASTERS = {
+  locations: {
+    sheet: 'M_Locations', title: 'Locations', key: ['Code'], label: 'Location Name',
+    fields: [
+      { name: 'Code', type: 'text', required: true, pattern: CODE_PATTERN, help: 'Short code used inside sample codes (e.g. A). Cannot be changed later.' },
+      { name: 'Location Name', type: 'text', required: true, help: 'Site / outlet name shown in dropdowns.' },
+      { name: 'Company', type: 'text', help: 'Legal entity printed on reports.' },
+      { name: 'Address', type: 'text' },
+      { name: 'Contact Person', type: 'text', help: 'Pre-fills "Concerned Person" on new bookings.' },
+      { name: 'Contact Mobile', type: 'text' },
+      { name: 'Sort Order', type: 'number' },
+      { name: 'Active', type: 'bool' }
+    ]
+  },
+  sampleTypes: {
+    sheet: 'M_SampleTypes', title: 'Sample Types', key: ['Code'], label: 'Name',
+    fields: [
+      { name: 'Code', type: 'text', required: true, pattern: CODE_PATTERN, help: 'Short code used inside sample codes (e.g. WT). Cannot be changed later.' },
+      { name: 'Name', type: 'text', required: true },
+      { name: 'TAT Days', type: 'number', required: true, min: 0, help: 'Report due date = booking date + TAT days.' },
+      { name: 'Default Packaging', type: 'ref', ref: 'packaging' },
+      { name: 'Default Quantity', type: 'number', min: 0 },
+      { name: 'Default Unit', type: 'ref', ref: 'units' },
+      { name: 'Batch Details', type: 'bool', help: 'Show Batch No / Mfg / Exp date fields when booking.' },
+      { name: 'Sort Order', type: 'number' },
+      { name: 'Active', type: 'bool' }
+    ]
+  },
+  categories: {
+    sheet: 'M_SampleCategories', title: 'Sample Categories', key: ['Sample Type', 'Category'], label: 'Category',
+    fields: [
+      { name: 'Sample Type', type: 'ref', ref: 'sampleTypes', required: true },
+      { name: 'Category', type: 'text', required: true, help: 'Dropdown choice when booking (e.g. Drinking Water). If a sample type has categories, choosing one is required.' },
+      { name: 'Sort Order', type: 'number' },
+      { name: 'Active', type: 'bool' }
+    ]
+  },
+  parameters: {
+    sheet: 'M_Parameters', title: 'Parameters', key: ['Code'], label: 'Name',
+    fields: [
+      { name: 'Code', type: 'text', required: true, pattern: '^[A-Z0-9_]{1,12}$', help: 'Cannot be changed later.' },
+      { name: 'Name', type: 'text', required: true },
+      { name: 'Method', type: 'text', help: 'Test method / reference, printed on reports.' },
+      { name: 'Sort Order', type: 'number' },
+      { name: 'Active', type: 'bool' }
+    ]
+  },
+  specs: {
+    sheet: 'M_Specs', title: 'Parameters & Limits', key: ['Sample Type', 'Parameter'], label: 'Parameter',
+    fields: [
+      { name: 'Sample Type', type: 'ref', ref: 'sampleTypes', required: true },
+      { name: 'Parameter', type: 'ref', ref: 'parameters', required: true },
+      { name: 'Result Type', type: 'select', options: ['Numeric', 'Qualitative'], required: true, help: 'Numeric = count entered as value × 10ⁿ. Qualitative = pick from Options.' },
+      { name: 'Options', type: 'text', help: 'Qualitative only: choices separated by | (e.g. Absent|Present).' },
+      { name: 'Unit', type: 'text', help: 'e.g. cfu/g, cfu/ml, cfu/swab' },
+      { name: 'Limit Type', type: 'select', options: ['', 'Max', 'Min', 'Range', 'Allowed Values', 'Report Only'], help: 'Blank = limit not set yet (reviewer decides Pass/Fail). Report Only = not used for Pass/Fail.' },
+      { name: 'Min', type: 'number', help: 'For Min / Range limits. Use plain numbers (10000, not 1×10^4).' },
+      { name: 'Max', type: 'number', help: 'For Max / Range limits.' },
+      { name: 'Allowed Values', type: 'text', help: 'For "Allowed Values": passing choices separated by | (e.g. Absent).' },
+      { name: 'Mandatory', type: 'bool', help: 'Result must be entered before saving.' },
+      { name: 'Sort Order', type: 'number' },
+      { name: 'Active', type: 'bool' }
+    ]
+  },
+  packaging: {
+    sheet: 'M_Packaging', title: 'Packaging', key: ['Name'], label: 'Name',
+    fields: [{ name: 'Name', type: 'text', required: true }, { name: 'Sort Order', type: 'number' }, { name: 'Active', type: 'bool' }]
+  },
+  units: {
+    sheet: 'M_Units', title: 'Quantity Units', key: ['Name'], label: 'Name',
+    fields: [{ name: 'Name', type: 'text', required: true }, { name: 'Sort Order', type: 'number' }, { name: 'Active', type: 'bool' }]
+  },
+  staff: {
+    sheet: 'M_Staff', title: 'Staff / Collectors', key: ['Name'], label: 'Name',
+    fields: [
+      { name: 'Name', type: 'text', required: true, help: 'Appears in the "Collected By" dropdown. Cannot be changed later.' },
+      { name: 'Role', type: 'select', options: ['Collector', 'Analyst', 'Reviewer', 'Other'] },
+      { name: 'Mobile', type: 'text' },
+      { name: 'Email', type: 'text' },
+      { name: 'Sort Order', type: 'number' },
+      { name: 'Active', type: 'bool' }
+    ]
+  },
+  rejectReasons: {
+    sheet: 'M_RejectReasons', title: 'Reject Reasons', key: ['Reason'], label: 'Reason',
+    fields: [{ name: 'Reason', type: 'text', required: true }, { name: 'Sort Order', type: 'number' }, { name: 'Active', type: 'bool' }]
+  }
+};
+
+// --------------------------------------------------------------------------------------
+// Settings
+// --------------------------------------------------------------------------------------
+var SETTINGS = [
+  { key: 'Lab Name', value: 'FRAC – Sample Testing', desc: 'Printed on reports and the app header.' },
+  { key: 'Report Title', value: 'Microbiological Test Report', desc: 'Heading of the printable test report.' },
+  { key: 'Report Footer', value: 'Results relate only to the samples tested.', desc: 'Note printed at the bottom of test reports.' },
+  { key: 'Sample Code Template', value: 'DLF/{LOC}/{YYMMDD}/{TYPE}/{SEQ}', desc: 'Tokens: {LOC} {TYPE} {YYYY} {YY} {MM} {DD} {YYMMDD} {SEQ}. Affects new samples only.' },
+  { key: 'Sequence Digits', value: '5', desc: 'Zero-padding of {SEQ}, e.g. 5 → 00001.' },
+  { key: 'Sequence Reset', value: 'Never', desc: 'Never, Yearly, Monthly or Daily.' },
+  { key: 'Require Review', value: 'Yes', desc: 'Yes = a Reviewer approves results before they are reported.' },
+  { key: 'Max Backdate Days', value: '7', desc: 'How many days in the past a booking date may be.' },
+  { key: 'Session Hours', value: '6', desc: 'Sign-in lasts this many hours of inactivity (max 6).' },
+  { key: 'Timezone', value: 'Asia/Kolkata', desc: 'Used for dates in codes, due dates and reports.' },
+  { key: 'Legacy Spreadsheet ID', value: '', desc: 'Optional: ID of the old "Booking DLF" sheet, used once to import locations.' }
+];
+
+// ======================================================================================
+// Web app entry points
+// ======================================================================================
+function doGet() {
+  return HtmlService.createTemplateFromFile('Index').evaluate()
+    .setTitle(APP_NAME)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+function include(name) {
+  return HtmlService.createHtmlOutputFromFile(name).getContent();
+}
+
+/**
+ * Single RPC entry point used by the browser.
+ * Returns a JSON string: { ok: true, data } or { ok: false, error }.
+ */
+function api(token, action, payloadJson) {
+  try {
+    var payload = payloadJson ? JSON.parse(payloadJson) : {};
+    resetRequestCache_();
+    if (action === 'login') return reply_(true, login_(payload));
+    if (action === 'publicInfo') return reply_(true, { appName: APP_NAME, version: APP_VERSION, labName: setting_('Lab Name') });
+    var def = ACTIONS[action];
+    if (!def) throw new Error('Unknown action: ' + action);
+    var user = requireSession_(token);
+    if (user.mustChange && ['init', 'changePassword', 'logout'].indexOf(action) < 0) {
+      throw new Error('Please change your password first.');
+    }
+    if (def.roles && !hasRole_(user, def.roles)) {
+      throw new Error('Your role does not allow this (' + def.roles.join(' / ') + ' only).');
+    }
+    return reply_(true, def.fn(payload, user, token));
+  } catch (e) {
+    console.error(action + ': ' + (e && e.stack ? e.stack : e));
+    return reply_(false, null, e && e.message ? e.message : String(e));
+  }
+}
+
+function reply_(ok, data, error) {
+  return JSON.stringify(ok ? { ok: true, data: data } : { ok: false, error: error });
+}
+
+var ACTIONS = {
+  init: { roles: null, fn: actInit_ },
+  logout: { roles: null, fn: actLogout_ },
+  changePassword: { roles: null, fn: actChangePassword_ },
+  dashboard: { roles: null, fn: actDashboard_ },
+  createBooking: { roles: ['Booking'], fn: actCreateBooking_ },
+  listSamples: { roles: null, fn: actListSamples_ },
+  getSample: { roles: null, fn: actGetSample_ },
+  updateSample: { roles: ['Booking'], fn: actUpdateSample_ },
+  rejectSample: { roles: ['Booking', 'Analyst', 'Reviewer'], fn: actRejectSample_ },
+  pendingResults: { roles: ['Analyst'], fn: actPendingResults_ },
+  saveResults: { roles: ['Analyst'], fn: actSaveResults_ },
+  pendingReview: { roles: ['Reviewer'], fn: actPendingReview_ },
+  approve: { roles: ['Reviewer'], fn: actApprove_ },
+  sendBack: { roles: ['Reviewer'], fn: actSendBack_ },
+  reopen: { roles: ['Admin'], fn: actReopen_ },
+  summary: { roles: null, fn: actSummary_ },
+  register: { roles: null, fn: actRegister_ },
+  testReport: { roles: null, fn: actTestReport_ },
+  masterList: { roles: ['Admin'], fn: actMasterList_ },
+  masterSave: { roles: ['Admin'], fn: actMasterSave_ },
+  userList: { roles: ['Admin'], fn: actUserList_ },
+  userSave: { roles: ['Admin'], fn: actUserSave_ },
+  userResetPassword: { roles: ['Admin'], fn: actUserResetPassword_ },
+  settingsGet: { roles: ['Admin'], fn: actSettingsGet_ },
+  settingsSave: { roles: ['Admin'], fn: actSettingsSave_ },
+  importLegacyLocations: { roles: ['Admin'], fn: actImportLegacyLocations_ }
+};
+
+// ======================================================================================
+// Spreadsheet menu + setup
+// ======================================================================================
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('DLF Tool')
+    .addItem('Setup / repair tabs', 'setup')
+    .addItem('Reset a user password', 'menuResetPassword')
+    .addItem('Import locations from old sheet', 'menuImportLegacy')
+    .addItem('Refresh app after editing tabs by hand', 'menuRefresh')
+    .addToUi();
+}
+
+/** Creates/repairs all tabs, seeds generic masters, creates the first admin. Safe to re-run. */
+function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('Run Setup from the spreadsheet (DLF Tool → Setup), not from a standalone script.');
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('SPREADSHEET_ID', ss.getId());
+  if (!props.getProperty('PEPPER')) props.setProperty('PEPPER', Utilities.getUuid() + Utilities.getUuid());
+  resetRequestCache_();
+
+  Object.keys(SHEETS).forEach(function (name) { ensureSheet_(ss, name); });
+
+  // Settings: add any missing keys, keep existing values.
+  var existing = {};
+  readTable_('Settings').rows.forEach(function (r) { existing[r.Key] = true; });
+  var add = SETTINGS.filter(function (s) { return !existing[s.key]; })
+    .map(function (s) { return { Key: s.key, Value: s.value, Description: s.desc }; });
+  if (add.length) appendRows_('Settings', add);
+  resetRequestCache_();
+  try { ss.setSpreadsheetTimeZone(tz_()); } catch (e) { /* invalid tz falls back to sheet tz */ }
+
+  seedMasters_();
+  var lines = ['Setup complete.'];
+
+  var legacyId = setting_('Legacy Spreadsheet ID');
+  if (legacyId && !readTable_('M_Locations').rows.length) {
+    try {
+      var res = importLegacyLocations_(legacyId);
+      lines.push('Imported ' + res.added.length + ' locations from the old sheet.');
+    } catch (e) {
+      lines.push('Could not import locations: ' + e.message);
+    }
+  }
+
+  if (!readTable_('Users').rows.length) {
+    var pwd = tempPassword_();
+    createUser_({ username: 'admin', fullName: 'Administrator', email: '', roles: ['Admin'], active: true }, pwd);
+    lines.push('First user created → username: admin   temporary password: ' + pwd);
+    lines.push('You will be asked to change it at first sign-in.');
+  }
+  bumpMasters_();
+  var dflt = ss.getSheetByName('Sheet1');
+  if (dflt && dflt.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(dflt);
+  lines.push('Next: Deploy → New deployment → Web app (see README).');
+  notify_(lines.join('\n'));
+  return lines.join('\n');
+}
+
+function menuResetPassword() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt('Reset password', 'Username:', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var pwd = resetPassword_(r.getResponseText(), 'menu');
+  ui.alert('Temporary password for ' + r.getResponseText().trim().toLowerCase() + ':\n\n' + pwd + '\n\nThe user must change it at next sign-in.');
+}
+
+function menuRefresh() {
+  bumpMasters_();
+  notify_('Done. The app will use the current master tabs from now on.');
+}
+
+function menuImportLegacy() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt('Import locations', 'Spreadsheet ID of the old "Booking DLF" sheet:', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  resetRequestCache_();
+  var res = importLegacyLocations_(r.getResponseText().trim());
+  ui.alert('Added ' + res.added.length + ' location(s). Already present: ' + res.skipped.length + '.');
+}
+
+function notify_(msg) {
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert(msg); } catch (e) { /* run from the editor: see the execution log */ }
+}
+
+function ensureSheet_(ss, name) {
+  var def = SHEETS[name];
+  var sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  var lastCol = sh.getLastColumn();
+  var headers = lastCol ? sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); }) : [];
+  var missing = def.cols.filter(function (c) { return headers.indexOf(c) < 0; });
+  if (missing.length) {
+    sh.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
+    headers = headers.concat(missing);
+  }
+  sh.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#e8eef7');
+  sh.setFrozenRows(1);
+  if (def.hidden) sh.hideSheet();
+  return sh;
+}
+
+function seedMasters_() {
+  var seeds = {
+    M_Packaging: ['Sampling Nasco Bag', 'Plastic Container', 'Swab', 'Container', 'Paper Bag', 'Not Applicable']
+      .map(function (n, i) { return { Name: n, 'Sort Order': i + 1, Active: 'Yes' }; }),
+    M_Units: ['g', 'kg', 'ml', 'L', 'unit']
+      .map(function (n, i) { return { Name: n, 'Sort Order': i + 1, Active: 'Yes' }; }),
+    M_SampleTypes: [
+      { Code: 'FD', Name: 'Food', 'TAT Days': 5, 'Default Packaging': 'Sampling Nasco Bag', 'Default Quantity': 150, 'Default Unit': 'g', 'Batch Details': 'Yes', 'Sort Order': 1, Active: 'Yes' },
+      { Code: 'WT', Name: 'Water', 'TAT Days': 5, 'Default Packaging': 'Plastic Container', 'Default Quantity': 250, 'Default Unit': 'ml', 'Batch Details': 'No', 'Sort Order': 2, Active: 'Yes' },
+      { Code: 'SW', Name: 'Swab', 'TAT Days': 5, 'Default Packaging': 'Swab', 'Default Quantity': 1, 'Default Unit': 'unit', 'Batch Details': 'No', 'Sort Order': 3, Active: 'Yes' },
+      { Code: 'AS', Name: 'Air Swab', 'TAT Days': 5, 'Default Packaging': 'Swab', 'Default Quantity': 1, 'Default Unit': 'unit', 'Batch Details': 'No', 'Sort Order': 4, Active: 'Yes' }
+    ],
+    M_SampleCategories: [
+      ['WT', 'Drinking Water'], ['WT', 'Tap Water'], ['WT', 'RO Water'], ['WT', 'Cooking Water'], ['WT', 'Dishwashing Water'],
+      ['WT', 'Hand Wash Water'], ['WT', 'Ice Cube'], ['SW', 'Hand Swab'], ['SW', 'Equipment Swab']
+    ].map(function (c, i) { return { 'Sample Type': c[0], Category: c[1], 'Sort Order': i + 1, Active: 'Yes' }; }),
+    M_Parameters: [
+      { Code: 'TPC', Name: 'Total Plate Count', 'Sort Order': 1, Active: 'Yes' },
+      { Code: 'COLI', Name: 'Coliform Count', 'Sort Order': 2, Active: 'Yes' },
+      { Code: 'ECOLI', Name: 'E. coli', 'Sort Order': 3, Active: 'Yes' },
+      { Code: 'YM', Name: 'Yeast & Mould Count', 'Sort Order': 4, Active: 'Yes' }
+    ],
+    // Limits are intentionally left blank ("Not set"): enter them in Masters → Parameters & Limits.
+    M_Specs: [
+      ['FD', 'TPC', 'Numeric'], ['FD', 'COLI', 'Numeric'], ['FD', 'ECOLI', 'Qualitative'], ['FD', 'YM', 'Numeric'],
+      ['WT', 'COLI', 'Qualitative'], ['WT', 'ECOLI', 'Qualitative'],
+      ['SW', 'COLI', 'Numeric'], ['SW', 'ECOLI', 'Qualitative'],
+      ['AS', 'TPC', 'Numeric']
+    ].map(function (s, i) {
+      return {
+        'Sample Type': s[0], Parameter: s[1], 'Result Type': s[2], Options: s[2] === 'Qualitative' ? 'Absent|Present' : '',
+        Unit: '', 'Limit Type': '', Min: '', Max: '', 'Allowed Values': '', Mandatory: 'Yes', 'Sort Order': i + 1, Active: 'Yes'
+      };
+    }),
+    M_RejectReasons: ['Insufficient quantity', 'Container damaged / leaking', 'Improper labelling', 'Received after holding time', 'Other']
+      .map(function (n, i) { return { Reason: n, 'Sort Order': i + 1, Active: 'Yes' }; })
+  };
+  Object.keys(seeds).forEach(function (name) {
+    if (!readTable_(name).rows.length) appendRows_(name, seeds[name]);
+  });
+}
+
+// ======================================================================================
+// Storage layer
+// ======================================================================================
+var REQ_ = {};
+function resetRequestCache_() { REQ_ = {}; }
+
+function ss_() {
+  if (REQ_.ss) return REQ_.ss;
+  var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  REQ_.ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  if (!REQ_.ss) throw new Error('Spreadsheet not found. Run DLF Tool → Setup from the spreadsheet.');
+  return REQ_.ss;
+}
+
+function sheet_(name) {
+  var sh = ss_().getSheetByName(name);
+  if (!sh) throw new Error('Tab "' + name + '" is missing. Run DLF Tool → Setup in the spreadsheet.');
+  return sh;
+}
+
+function headers_(sh) {
+  var lastCol = sh.getLastColumn();
+  if (!lastCol) return [];
+  return sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+}
+
+function isDate_(v) {
+  return Object.prototype.toString.call(v) === '[object Date]';
+}
+
+function cellToValue_(v, type, tz) {
+  if (v === null || v === undefined || v === '') return '';
+  if (isDate_(v)) {
+    if (isNaN(v.getTime())) return '';
+    return Utilities.formatDate(v, tz, type === 'datetime' ? 'yyyy-MM-dd HH:mm' : 'yyyy-MM-dd');
+  }
+  var s = String(v).trim();
+  if (/^'[=+\-@]/.test(s)) s = s.slice(1); // formula guard added on write
+  if (type && s) {
+    var m = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/.exec(s); // dd/mm/yyyy typed by hand
+    if (m) {
+      var iso = m[3] + '-' + Lib.pad(+m[2], 2) + '-' + Lib.pad(+m[1], 2);
+      return type === 'datetime' ? iso + ' ' + Lib.pad(+(m[4] || 0), 2) + ':' + (m[5] || '00') : iso;
+    }
+  }
+  return s;
+}
+
+function valueToCell_(v, type, tz) {
+  if (v === null || v === undefined) return '';
+  if (type) {
+    var s = String(v).trim();
+    if (!s) return '';
+    if (type === 'date' && Lib.isIsoDate(s.slice(0, 10))) return Utilities.parseDate(s.slice(0, 10), tz, 'yyyy-MM-dd');
+    if (type === 'datetime' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) return Utilities.parseDate(s.slice(0, 16), tz, 'yyyy-MM-dd HH:mm');
+    return s;
+  }
+  var t = typeof v === 'number' ? String(v) : String(v);
+  // Never let user text become a formula.
+  if (/^[=+\-@]/.test(t) && Lib.toNumber(t) === null) t = "'" + t;
+  return t;
+}
+
+function formatFor_(type) {
+  if (type === 'date') return 'dd/mm/yyyy';
+  if (type === 'datetime') return 'dd/mm/yyyy hh:mm';
+  return '@';
+}
+
+/** Reads a whole tab as objects keyed by header. Each object gets _row (sheet row number). */
+function readTable_(name) {
+  var def = SHEETS[name] || {};
+  var sh = sheet_(name);
+  var lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
+  var out = { headers: [], rows: [] };
+  if (lastRow < 1 || lastCol < 1) return out;
+  var values = sh.getRange(1, 1, lastRow, lastCol).getValues();
+  var headers = values[0].map(function (h) { return String(h).trim(); });
+  var tz = tz_();
+  out.headers = headers;
+  for (var r = 1; r < values.length; r++) {
+    var row = values[r];
+    var blank = true;
+    for (var c = 0; c < row.length; c++) if (row[c] !== '' && row[c] !== null) { blank = false; break; }
+    if (blank) continue;
+    var obj = { _row: r + 1 };
+    for (var k = 0; k < headers.length; k++) {
+      if (headers[k]) obj[headers[k]] = cellToValue_(row[k], def.dates && def.dates[headers[k]], tz);
+    }
+    out.rows.push(obj);
+  }
+  return out;
+}
+
+function rowArrays_(name, headers, objs) {
+  var def = SHEETS[name] || {};
+  var tz = tz_();
+  var values = [], formats = [];
+  objs.forEach(function (o) {
+    var row = [], fmt = [];
+    headers.forEach(function (h) {
+      var type = def.dates && def.dates[h];
+      row.push(valueToCell_(o[h], type, tz));
+      fmt.push(formatFor_(type));
+    });
+    values.push(row);
+    formats.push(fmt);
+  });
+  return { values: values, formats: formats };
+}
+
+function appendRows_(name, objs) {
+  if (!objs.length) return;
+  var sh = sheet_(name);
+  var headers = headers_(sh);
+  var a = rowArrays_(name, headers, objs);
+  var range = sh.getRange(sh.getLastRow() + 1, 1, objs.length, headers.length);
+  range.setNumberFormats(a.formats);
+  range.setValues(a.values);
+}
+
+/** Rewrites full rows; each object must carry _row and every column value. */
+function updateRows_(name, objs) {
+  if (!objs.length) return;
+  var sh = sheet_(name);
+  var headers = headers_(sh);
+  objs.forEach(function (o) {
+    var a = rowArrays_(name, headers, [o]);
+    var range = sh.getRange(o._row, 1, 1, headers.length);
+    range.setNumberFormats(a.formats);
+    range.setValues(a.values);
+  });
+}
+
+/** Deletes the given sheet rows (row numbers), bottom-up in contiguous blocks. */
+function deleteRows_(name, rowNumbers) {
+  if (!rowNumbers.length) return;
+  var sh = sheet_(name);
+  var rows = rowNumbers.slice().sort(function (a, b) { return b - a; });
+  var i = 0;
+  while (i < rows.length) {
+    var end = rows[i], start = end;
+    while (i + 1 < rows.length && rows[i + 1] === start - 1) { i++; start = rows[i]; }
+    sh.deleteRows(start, end - start + 1);
+    i++;
+  }
+}
+
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('The system is busy saving other work. Please try again in a moment.');
+  try {
+    var out = fn();
+    SpreadsheetApp.flush();
+    return out;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------------------- settings
+function settingsMap_() {
+  if (REQ_.settings) return REQ_.settings;
+  var map = {};
+  SETTINGS.forEach(function (s) { map[s.key] = s.value; });
+  try {
+    readTableRaw_('Settings').forEach(function (r) { if (r[0]) map[String(r[0]).trim()] = String(r[1] === null ? '' : r[1]).trim(); });
+  } catch (e) { /* before setup */ }
+  REQ_.settings = map;
+  return map;
+}
+
+/** Settings are read without the date logic (tz depends on settings). */
+function readTableRaw_(name) {
+  var sh = sheet_(name);
+  var lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
+  if (lastRow < 2) return [];
+  return sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+}
+
+function setting_(key) {
+  var v = settingsMap_()[key];
+  return v === undefined ? '' : v;
+}
+
+function tz_() {
+  return setting_('Timezone') || Session.getScriptTimeZone() || 'Asia/Kolkata';
+}
+
+function today_() {
+  return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
+}
+
+function now_() {
+  return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd HH:mm');
+}
+
+function yes_(v) {
+  var s = String(v === undefined || v === null ? '' : v).trim().toLowerCase();
+  return s === 'yes' || s === 'y' || s === 'true' || s === '1';
+}
+
+/** Active unless explicitly No/False. */
+function active_(r) {
+  var s = String(r.Active === undefined || r.Active === null ? '' : r.Active).trim().toLowerCase();
+  return !(s === 'no' || s === 'n' || s === 'false' || s === '0');
+}
+
+function num_(v) {
+  return Lib.toNumber(v);
+}
+
+function bySort_(labelField) {
+  return function (a, b) {
+    var sa = num_(a['Sort Order']), sb = num_(b['Sort Order']);
+    sa = sa === null ? 1e9 : sa;
+    sb = sb === null ? 1e9 : sb;
+    if (sa !== sb) return sa - sb;
+    return String(a[labelField] || '').localeCompare(String(b[labelField] || ''));
+  };
+}
+
+// ----------------------------------------------------------------------------- masters
+function getMasters_() {
+  if (REQ_.masters) return REQ_.masters;
+  var props = PropertiesService.getScriptProperties();
+  var ver = props.getProperty('MASTERS_VERSION') || '0';
+  var cache = CacheService.getScriptCache();
+  var cached = cache.get('masters:' + ver);
+  if (cached) {
+    REQ_.masters = JSON.parse(cached);
+    return REQ_.masters;
+  }
+  var m = {};
+  Object.keys(MASTERS).forEach(function (k) {
+    var def = MASTERS[k];
+    m[k] = readTable_(def.sheet).rows.sort(bySort_(def.label));
+  });
+  var json = JSON.stringify(m);
+  if (json.length < 95000) cache.put('masters:' + ver, json, 600);
+  REQ_.masters = m;
+  return m;
+}
+
+function bumpMasters_() {
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('MASTERS_VERSION', String(Number(props.getProperty('MASTERS_VERSION') || '0') + 1));
+  REQ_.masters = null;
+}
+
+function findBy_(list, field, value) {
+  for (var i = 0; i < list.length; i++) if (String(list[i][field]) === String(value)) return list[i];
+  return null;
+}
+
+/** Active specs for a sample type, in the shape Lib expects. */
+function specsFor_(typeCode, masters) {
+  masters = masters || getMasters_();
+  return masters.specs
+    .filter(function (s) { return s['Sample Type'] === typeCode && active_(s); })
+    .map(function (s) {
+      var p = findBy_(masters.parameters, 'Code', s.Parameter);
+      if (!p || !active_(p)) return null;
+      return {
+        paramCode: s.Parameter, paramName: p.Name, method: p.Method || '',
+        resultType: s['Result Type'] === 'Qualitative' ? 'Qualitative' : 'Numeric',
+        options: Lib.splitList(s.Options), unit: s.Unit || '',
+        limitType: Lib.LIMIT_TYPES.indexOf(s['Limit Type']) >= 0 ? s['Limit Type'] : '',
+        min: num_(s.Min), max: num_(s.Max), allowed: Lib.splitList(s['Allowed Values']),
+        mandatory: yes_(s.Mandatory), sort: num_(s['Sort Order'])
+      };
+    })
+    .filter(function (s) { return s; })
+    .map(function (s) { s.limitText = Lib.limitText(s); return s; });
+}
+
+// ======================================================================================
+// Authentication
+// ======================================================================================
+function hash_(password, salt) {
+  var pepper = PropertiesService.getScriptProperties().getProperty('PEPPER') || '';
+  var s = salt + '|' + password + '|' + pepper;
+  var bytes = null;
+  for (var i = 0; i < 200; i++) {
+    bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8);
+    s = hex_(bytes) + salt;
+  }
+  return hex_(bytes);
+}
+
+function hex_(bytes) {
+  return bytes.map(function (b) { var h = ((b + 256) % 256).toString(16); return h.length < 2 ? '0' + h : h; }).join('');
+}
+
+function tempPassword_() {
+  var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  var hex = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  var out = '';
+  for (var i = 0; i < 10; i++) out += alphabet.charAt(parseInt(hex.substr(i * 3, 3), 16) % alphabet.length);
+  return out;
+}
+
+function checkPasswordStrength_(p) {
+  if (!p || p.length < 8) throw new Error('Password must be at least 8 characters.');
+  if (!/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) throw new Error('Password must contain letters and numbers.');
+}
+
+function userRow_(username) {
+  var u = String(username || '').trim().toLowerCase();
+  var rows = readTable_('Users').rows;
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].Username).trim().toLowerCase() === u) return rows[i];
+  return null;
+}
+
+function parseRoles_(s) {
+  return String(s || '').split(/[,|]/).map(function (r) { return r.trim(); })
+    .filter(function (r) { return ROLES.indexOf(r) >= 0; });
+}
+
+function hasRole_(user, roles) {
+  if (user.roles.indexOf('Admin') >= 0) return true;
+  for (var i = 0; i < roles.length; i++) if (user.roles.indexOf(roles[i]) >= 0) return true;
+  return false;
+}
+
+function login_(p) {
+  var username = String(p.username || '').trim().toLowerCase();
+  var password = String(p.password || '');
+  if (!username || !password) throw new Error('Enter username and password.');
+  var cache = CacheService.getScriptCache();
+  var failKey = 'fail:' + username;
+  var fails = Number(cache.get(failKey) || 0);
+  if (fails >= 5) throw new Error('Too many failed attempts. Try again in 15 minutes or ask an Admin to reset your password.');
+  var row = userRow_(username);
+  if (!row || !active_(row) || hash_(password, row.Salt) !== row['Password Hash']) {
+    cache.put(failKey, String(fails + 1), 900);
+    throw new Error('Invalid username or password.');
+  }
+  cache.remove(failKey);
+  var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
+  cache.put('sess:' + token, username, sessionSeconds_());
+  row['Last Login'] = now_();
+  updateRows_('Users', [row]);
+  return { token: token };
+}
+
+function sessionSeconds_() {
+  var h = num_(setting_('Session Hours')) || 6;
+  return Math.max(900, Math.min(21600, Math.round(h * 3600)));
+}
+
+function requireSession_(token) {
+  if (!token) throw new Error('SESSION_EXPIRED');
+  var cache = CacheService.getScriptCache();
+  var username = cache.get('sess:' + token);
+  if (!username) throw new Error('SESSION_EXPIRED');
+  var row = userRow_(username);
+  if (!row || !active_(row)) {
+    cache.remove('sess:' + token);
+    throw new Error('SESSION_EXPIRED');
+  }
+  cache.put('sess:' + token, username, sessionSeconds_()); // sliding expiry
+  return {
+    username: String(row.Username).trim().toLowerCase(),
+    fullName: row['Full Name'] || row.Username,
+    roles: parseRoles_(row.Roles),
+    mustChange: yes_(row['Must Change Password'])
+  };
+}
+
+function createUser_(u, password) {
+  var salt = Utilities.getUuid();
+  appendRows_('Users', [{
+    Username: u.username, 'Full Name': u.fullName, Email: u.email || '', Roles: u.roles.join(', '),
+    Active: u.active ? 'Yes' : 'No', 'Must Change Password': 'Yes', 'Password Hash': hash_(password, salt), Salt: salt,
+    'Last Login': '', 'Created At': now_()
+  }]);
+}
+
+function resetPassword_(username, by) {
+  resetRequestCache_();
+  var row = userRow_(username);
+  if (!row) throw new Error('No user "' + username + '".');
+  var pwd = tempPassword_();
+  row.Salt = Utilities.getUuid();
+  row['Password Hash'] = hash_(pwd, row.Salt);
+  row['Must Change Password'] = 'Yes';
+  updateRows_('Users', [row]);
+  CacheService.getScriptCache().remove('fail:' + String(row.Username).toLowerCase());
+  audit_(by, 'Password reset', '', 'User ' + row.Username);
+  return pwd;
+}
+
+function actLogout_(p, user, token) {
+  CacheService.getScriptCache().remove('sess:' + token);
+  return true;
+}
+
+function actChangePassword_(p, user) {
+  var row = userRow_(user.username);
+  if (hash_(String(p.current || ''), row.Salt) !== row['Password Hash']) throw new Error('Current password is wrong.');
+  var next = String(p.next || '');
+  checkPasswordStrength_(next);
+  if (next === String(p.current)) throw new Error('New password must be different.');
+  row.Salt = Utilities.getUuid();
+  row['Password Hash'] = hash_(next, row.Salt);
+  row['Must Change Password'] = 'No';
+  updateRows_('Users', [row]);
+  audit_(user.username, 'Password changed', '', '');
+  return true;
+}
+
+function audit_(user, action, code, details) {
+  try {
+    appendRows_('Audit', [{ Timestamp: now_(), User: user || '', Action: action, 'Sample Code': code || '', Details: details || '' }]);
+  } catch (e) {
+    console.error('audit failed: ' + e);
+  }
+}
+
+// ======================================================================================
+// Init / dashboard
+// ======================================================================================
+function actInit_(p, user) {
+  var m = getMasters_();
+  var act = function (list) { return list.filter(active_); };
+  var categories = {};
+  act(m.categories).forEach(function (c) {
+    (categories[c['Sample Type']] = categories[c['Sample Type']] || []).push(c.Category);
+  });
+  var specsByType = {};
+  act(m.sampleTypes).forEach(function (t) { specsByType[t.Code] = specsFor_(t.Code, m); });
+  return {
+    user: user,
+    app: { name: APP_NAME, version: APP_VERSION },
+    settings: {
+      labName: setting_('Lab Name'), reportTitle: setting_('Report Title'), reportFooter: setting_('Report Footer'),
+      requireReview: yes_(setting_('Require Review')), maxBackdateDays: num_(setting_('Max Backdate Days')) || 0,
+      codeTemplate: setting_('Sample Code Template'), today: today_()
+    },
+    lists: {
+      locations: act(m.locations).map(function (l) {
+        return { code: l.Code, name: l['Location Name'], company: l.Company || '', contactPerson: l['Contact Person'] || '', contactMobile: l['Contact Mobile'] || '' };
+      }),
+      allLocations: m.locations.map(function (l) { return { code: l.Code, name: l['Location Name'] }; }),
+      sampleTypes: act(m.sampleTypes).map(function (t) {
+        return {
+          code: t.Code, name: t.Name, tat: num_(t['TAT Days']) || 0, defaultPackaging: t['Default Packaging'] || '',
+          defaultQuantity: t['Default Quantity'] || '', defaultUnit: t['Default Unit'] || '', batchDetails: yes_(t['Batch Details'])
+        };
+      }),
+      allSampleTypes: m.sampleTypes.map(function (t) { return { code: t.Code, name: t.Name }; }),
+      categories: categories,
+      packaging: act(m.packaging).map(function (x) { return x.Name; }),
+      units: act(m.units).map(function (x) { return x.Name; }),
+      staff: act(m.staff).map(function (x) { return { name: x.Name, role: x.Role || '' }; }),
+      rejectReasons: act(m.rejectReasons).map(function (x) { return x.Reason; })
+    },
+    specsByType: specsByType,
+    roles: ROLES
+  };
+}
+
+function actDashboard_() {
+  var samples = allSamples_();
+  var today = today_();
+  var month = today.slice(0, 7);
+  var out = {
+    today: today, bookedToday: 0, reportedToday: 0, pendingResults: 0, awaitingReview: 0, overdue: 0, dueToday: 0,
+    monthBooked: 0, monthPass: 0, monthFail: 0, pendingByType: {}
+  };
+  samples.forEach(function (s) {
+    if (s.bookingDate === today) out.bookedToday++;
+    if (s.status === STATUS.REPORTED && s.reportingDate === today) out.reportedToday++;
+    if (s.status === STATUS.BOOKED) {
+      out.pendingResults++;
+      out.pendingByType[s.typeName] = (out.pendingByType[s.typeName] || 0) + 1;
+    }
+    if (s.status === STATUS.ENTERED) out.awaitingReview++;
+    var open = s.status === STATUS.BOOKED || s.status === STATUS.ENTERED;
+    if (open && s.dueDate && s.dueDate < today) out.overdue++;
+    if (open && s.dueDate === today) out.dueToday++;
+    if (s.bookingDate && s.bookingDate.slice(0, 7) === month && s.status !== STATUS.REJECTED) {
+      out.monthBooked++;
+      if (s.status === STATUS.REPORTED && s.finalResult === 'Pass') out.monthPass++;
+      if (s.status === STATUS.REPORTED && s.finalResult === 'Fail') out.monthFail++;
+    }
+  });
+  return out;
+}
+
+// ======================================================================================
+// Samples
+// ======================================================================================
+function toSample_(row) {
+  var s = { _row: row._row };
+  SAMPLE_FIELDS.forEach(function (f) { s[f[0]] = row[f[1]] === undefined ? '' : row[f[1]]; });
+  return s;
+}
+
+function toRow_(s) {
+  var r = { _row: s._row };
+  SAMPLE_FIELDS.forEach(function (f) { r[f[1]] = s[f[0]] === undefined ? '' : s[f[0]]; });
+  return r;
+}
+
+function allSamples_() {
+  if (!REQ_.samples) REQ_.samples = readTable_('Samples').rows.map(toSample_);
+  return REQ_.samples;
+}
+
+function sampleByCode_(code) {
+  var s = findBy_(allSamples_(), 'code', String(code || '').trim());
+  if (!s) throw new Error('Sample ' + code + ' not found.');
+  return s;
+}
+
+function saveSamples_(samples) {
+  updateRows_('Samples', samples.map(toRow_));
+}
+
+function publicSample_(s) {
+  var o = {};
+  SAMPLE_FIELDS.forEach(function (f) { o[f[0]] = s[f[0]]; });
+  return o;
+}
+
+function resultsByCode_() {
+  if (REQ_.results) return REQ_.results;
+  var map = {};
+  readTable_('Results').rows.forEach(function (r) {
+    (map[r['Sample Code']] = map[r['Sample Code']] || []).push(r);
+  });
+  REQ_.results = map;
+  return map;
+}
+
+function publicResults_(rows) {
+  return (rows || []).map(function (r) {
+    return {
+      paramCode: r['Parameter Code'], paramName: r.Parameter, q: r.Qualifier, v: r.Value, e: r.Exponent, text: r['Text Result'],
+      display: r.Display, num: r['Numeric Value'], unit: r.Unit, limit: r.Limit, result: r.Result
+    };
+  });
+}
+
+function normMobile_(m) {
+  var d = String(m || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.length === 12 && d.slice(0, 2) === '91') d = d.slice(2);
+  if (d.length === 11 && d.charAt(0) === '0') d = d.slice(1);
+  if (!/^[6-9]\d{9}$/.test(d)) throw new Error('Mobile number must be a 10-digit Indian mobile number.');
+  return d;
+}
+
+function cleanText_(v, max, label) {
+  var s = String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim();
+  if (s.length > max) throw new Error(label + ' is too long (max ' + max + ' characters).');
+  return s;
+}
+
+function activeNames_(list, field) {
+  return list.filter(active_).map(function (x) { return String(x[field]); });
+}
+
+/** Validates the fields common to new bookings and edits. Returns cleaned values or pushes errors. */
+function validateLine_(line, type, m, errors, prefix) {
+  var out = {};
+  var cats = m.categories.filter(function (c) { return c['Sample Type'] === type.Code && active_(c); }).map(function (c) { return c.Category; });
+  out.category = cleanText_(line.category, 80, 'Category');
+  if (cats.length && cats.indexOf(out.category) < 0) errors.push(prefix + 'choose a ' + type.Name + ' category.');
+  if (!cats.length) out.category = '';
+  try { out.details = cleanText_(line.details, 200, 'Sample details'); } catch (e) { errors.push(prefix + e.message); }
+  if (!out.details) errors.push(prefix + 'sample details are required.');
+  var q = num_(line.quantity);
+  if (q === null || q <= 0) errors.push(prefix + 'quantity must be a number above 0.');
+  out.quantity = q === null ? '' : String(q);
+  out.unit = String(line.unit || '');
+  if (activeNames_(m.units, 'Name').indexOf(out.unit) < 0) errors.push(prefix + 'choose a quantity unit.');
+  out.packaging = String(line.packaging || '');
+  if (activeNames_(m.packaging, 'Name').indexOf(out.packaging) < 0) errors.push(prefix + 'choose a packaging.');
+  if (yes_(type['Batch Details'])) {
+    try { out.batchNo = cleanText_(line.batchNo, 60, 'Batch No'); } catch (e2) { errors.push(prefix + e2.message); }
+    out.mfgDate = String(line.mfgDate || '');
+    out.expDate = String(line.expDate || '');
+    if (out.mfgDate && !Lib.isIsoDate(out.mfgDate)) errors.push(prefix + 'invalid Mfg date.');
+    if (out.expDate && !Lib.isIsoDate(out.expDate)) errors.push(prefix + 'invalid Exp date.');
+    if (out.mfgDate && out.expDate && out.expDate < out.mfgDate) errors.push(prefix + 'Exp date is before Mfg date.');
+  } else {
+    out.batchNo = ''; out.mfgDate = ''; out.expDate = '';
+  }
+  return out;
+}
+
+function actCreateBooking_(p, user) {
+  var m = getMasters_();
+  var errors = [];
+  var today = today_();
+  var bookingDate = String(p.bookingDate || '');
+  if (!Lib.isIsoDate(bookingDate)) errors.push('Choose a valid booking date.');
+  else {
+    if (bookingDate > today) errors.push('Booking date cannot be in the future.');
+    var maxBack = num_(setting_('Max Backdate Days'));
+    if (maxBack !== null && Lib.diffDays(bookingDate, today) > maxBack) errors.push('Booking date can be at most ' + maxBack + ' day(s) in the past.');
+  }
+  var loc = findBy_(m.locations, 'Code', p.locationCode);
+  if (!loc || !active_(loc)) errors.push('Choose a location.');
+  var concerned = '';
+  try { concerned = cleanText_(p.concernedPerson, 80, 'Concerned person'); } catch (e) { errors.push(e.message); }
+  if (!concerned) errors.push('Concerned person is required.');
+  var mobile = '';
+  try { mobile = normMobile_(p.mobile); } catch (e) { errors.push(e.message); }
+  var collectedBy = String(p.collectedBy || '');
+  if (activeNames_(m.staff, 'Name').indexOf(collectedBy) < 0) {
+    errors.push(m.staff.filter(active_).length ? 'Choose who collected the samples.' : 'Add collectors first in Masters → Staff / Collectors.');
+  }
+  var remarks = '';
+  try { remarks = cleanText_(p.remarks, 300, 'Remarks'); } catch (e) { errors.push(e.message); }
+  var lines = p.lines || [];
+  if (!lines.length) errors.push('Add at least one sample.');
+  if (lines.length > 100) errors.push('At most 100 samples per booking.');
+
+  var clean = [];
+  lines.forEach(function (line, i) {
+    var prefix = 'Sample ' + (i + 1) + ': ';
+    var type = findBy_(m.sampleTypes, 'Code', line.typeCode);
+    if (!type || !active_(type)) { errors.push(prefix + 'choose a sample type.'); return; }
+    var c = validateLine_(line, type, m, errors, prefix);
+    c.type = type;
+    clean.push(c);
+  });
+  if (errors.length) throw new Error(errors.join('\n'));
+
+  var template = setting_('Sample Code Template');
+  var reset = setting_('Sequence Reset');
+  var tmplError = Lib.validateCodeTemplate(template, reset);
+  if (tmplError) throw new Error('Settings problem: ' + tmplError);
+  var digits = num_(setting_('Sequence Digits')) || 5;
+  var nowStr = now_();
+
+  var result = withLock_(function () {
+    REQ_.samples = null;
+    var existing = {};
+    allSamples_().forEach(function (s) { existing[s.code] = true; });
+    var counters = readTable_('Counters').rows;
+    var counter = function (key) {
+      var c = findBy_(counters, 'Key', key);
+      if (!c) { c = { Key: key, Value: '0', _new: true }; counters.push(c); }
+      return c;
+    };
+    var yymmdd = bookingDate.slice(2, 4) + bookingDate.slice(5, 7) + bookingDate.slice(8, 10);
+    var bc = counter('BOOKING-' + yymmdd);
+    bc.Value = String(Number(bc.Value || 0) + 1);
+    bc._dirty = true;
+    var bookingId = 'BK-' + yymmdd + '-' + Lib.pad(bc.Value, 3);
+
+    var rows = [], codes = [];
+    clean.forEach(function (c) {
+      var sc = counter(Lib.counterKey(reset, bookingDate));
+      var seq = Number(sc.Value || 0), code;
+      do {
+        seq++;
+        code = Lib.buildSampleCode(template, { loc: loc.Code, type: c.type.Code, date: bookingDate, seq: seq, digits: digits });
+      } while (existing[code]);
+      existing[code] = true;
+      sc.Value = String(seq);
+      sc._dirty = true;
+      codes.push(code);
+      rows.push(toRow_({
+        code: code, bookingId: bookingId, bookingDate: bookingDate, locationCode: loc.Code, locationName: loc['Location Name'],
+        company: loc.Company || '', typeCode: c.type.Code, typeName: c.type.Name, category: c.category, details: c.details,
+        quantity: c.quantity, unit: c.unit, packaging: c.packaging, batchNo: c.batchNo, mfgDate: c.mfgDate, expDate: c.expDate,
+        concernedPerson: concerned, mobile: mobile, collectedBy: collectedBy, bookingRemarks: remarks,
+        dueDate: Lib.addDays(bookingDate, num_(c.type['TAT Days']) || 0), status: STATUS.BOOKED,
+        createdBy: user.username, createdAt: nowStr, updatedBy: user.username, updatedAt: nowStr
+      }));
+    });
+    appendRows_('Samples', rows);
+    appendRows_('Counters', counters.filter(function (c) { return c._new; }));
+    updateRows_('Counters', counters.filter(function (c) { return c._dirty && !c._new; }));
+    REQ_.samples = null;
+    return { bookingId: bookingId, codes: codes };
+  });
+  audit_(user.username, 'Booked', '', result.bookingId + ': ' + result.codes.length + ' sample(s) at ' + loc.Code + ' — ' + result.codes.join(', '));
+  return result;
+}
+
+function actListSamples_(p) {
+  var f = p || {};
+  var q = String(f.q || '').trim().toLowerCase();
+  var today = today_();
+  var list = allSamples_().filter(function (s) {
+    if (f.from && s.bookingDate < f.from) return false;
+    if (f.to && s.bookingDate > f.to) return false;
+    if (f.locationCode && s.locationCode !== f.locationCode) return false;
+    if (f.typeCode && s.typeCode !== f.typeCode) return false;
+    if (f.status && s.status !== f.status) return false;
+    if (f.result && s.finalResult !== f.result) return false;
+    if (f.bookingId && s.bookingId !== f.bookingId) return false;
+    if (f.overdue && !((s.status === STATUS.BOOKED || s.status === STATUS.ENTERED) && s.dueDate && s.dueDate < today)) return false;
+    if (q) {
+      var hay = (s.code + ' ' + s.details + ' ' + s.category + ' ' + s.bookingId + ' ' + s.locationName + ' ' + s.collectedBy).toLowerCase();
+      if (hay.indexOf(q) < 0) return false;
+    }
+    return true;
+  });
+  list.sort(function (a, b) {
+    if (a.bookingDate !== b.bookingDate) return a.bookingDate < b.bookingDate ? 1 : -1;
+    return a._row < b._row ? 1 : -1;
+  });
+  var limit = Math.min(Number(f.limit) || 500, 3000);
+  return { total: list.length, rows: list.slice(0, limit).map(publicSample_) };
+}
+
+function actGetSample_(p) {
+  var s = sampleByCode_(p.code);
+  var audit = readTable_('Audit').rows.filter(function (a) { return a['Sample Code'] === s.code; })
+    .map(function (a) { return { at: a.Timestamp, user: a.User, action: a.Action, details: a.Details }; });
+  return { sample: publicSample_(s), results: publicResults_(resultsByCode_()[s.code]), specs: specsFor_(s.typeCode), audit: audit };
+}
+
+function actUpdateSample_(p, user) {
+  var m = getMasters_();
+  return withLock_(function () {
+    REQ_.samples = null;
+    var s = sampleByCode_(p.code);
+    if (s.status !== STATUS.BOOKED) throw new Error('Only samples still awaiting results can be edited.');
+    var type = findBy_(m.sampleTypes, 'Code', s.typeCode);
+    var errors = [];
+    var c = validateLine_(p, type, m, errors, '');
+    var concerned = '', mobile = '';
+    try { concerned = cleanText_(p.concernedPerson, 80, 'Concerned person'); } catch (e) { errors.push(e.message); }
+    if (!concerned) errors.push('Concerned person is required.');
+    try { mobile = normMobile_(p.mobile); } catch (e) { errors.push(e.message); }
+    if (activeNames_(m.staff, 'Name').indexOf(String(p.collectedBy || '')) < 0) errors.push('Choose who collected the sample.');
+    var remarks = '';
+    try { remarks = cleanText_(p.bookingRemarks, 300, 'Remarks'); } catch (e) { errors.push(e.message); }
+    if (errors.length) throw new Error(errors.join('\n'));
+    var changes = [];
+    var set = function (k, v) { if (String(s[k]) !== String(v)) { changes.push(k + ': "' + s[k] + '" → "' + v + '"'); s[k] = v; } };
+    ['category', 'details', 'quantity', 'unit', 'packaging', 'batchNo', 'mfgDate', 'expDate'].forEach(function (k) { set(k, c[k]); });
+    set('concernedPerson', concerned);
+    set('mobile', mobile);
+    set('collectedBy', String(p.collectedBy));
+    set('bookingRemarks', remarks);
+    if (!changes.length) return { changed: false };
+    s.updatedBy = user.username;
+    s.updatedAt = now_();
+    saveSamples_([s]);
+    audit_(user.username, 'Edited booking', s.code, changes.join('; '));
+    return { changed: true };
+  });
+}
+
+function actRejectSample_(p, user) {
+  var m = getMasters_();
+  var reason = String(p.reason || '');
+  if (activeNames_(m.rejectReasons, 'Reason').indexOf(reason) < 0) throw new Error('Choose a reject reason.');
+  var note = cleanText_(p.note, 200, 'Note');
+  if (reason === 'Other' && !note) throw new Error('Describe the reason when choosing "Other".');
+  return withLock_(function () {
+    REQ_.samples = null;
+    var s = sampleByCode_(p.code);
+    if (s.status === STATUS.REPORTED || s.status === STATUS.REJECTED) throw new Error('Sample is already ' + s.status.toLowerCase() + '.');
+    s.status = STATUS.REJECTED;
+    s.rejectReason = reason + (note ? ': ' + note : '');
+    s.updatedBy = user.username;
+    s.updatedAt = now_();
+    saveSamples_([s]);
+    audit_(user.username, 'Rejected', s.code, s.rejectReason);
+    return true;
+  });
+}
+
+// ======================================================================================
+// Results
+// ======================================================================================
+function valuesFromResults_(rows) {
+  var values = {};
+  (rows || []).forEach(function (r) {
+    values[r['Parameter Code']] = r['Text Result'] ? { text: r['Text Result'] } : { q: r.Qualifier || '=', v: r.Value, e: r.Exponent };
+  });
+  return values;
+}
+
+function actPendingResults_(p) {
+  var m = getMasters_();
+  var all = allSamples_().filter(function (s) { return s.status === STATUS.BOOKED || s.status === STATUS.ENTERED; });
+  var counts = {};
+  all.forEach(function (s) {
+    var k = s.typeCode;
+    counts[k] = counts[k] || { booked: 0, entered: 0 };
+    if (s.status === STATUS.BOOKED) counts[k].booked++; else counts[k].entered++;
+  });
+  var typeCode = p.typeCode || '';
+  var res = resultsByCode_();
+  var list = all.filter(function (s) {
+    if (s.typeCode !== typeCode) return false;
+    if (p.locationCode && s.locationCode !== p.locationCode) return false;
+    if (p.from && s.bookingDate < p.from) return false;
+    if (p.to && s.bookingDate > p.to) return false;
+    if (!p.includeEntered && s.status !== STATUS.BOOKED) return false;
+    return true;
+  }).sort(function (a, b) { return a._row - b._row; });
+  return {
+    counts: counts,
+    specs: typeCode ? specsFor_(typeCode, m) : [],
+    rows: list.map(function (s) {
+      var o = publicSample_(s);
+      o.values = valuesFromResults_(res[s.code]);
+      return o;
+    })
+  };
+}
+
+function actSaveResults_(p, user) {
+  var items = p.items || [];
+  if (!items.length) throw new Error('Nothing to save.');
+  if (items.length > 200) throw new Error('Save at most 200 samples at a time.');
+  var seen = {};
+  items.forEach(function (it) {
+    if (seen[it.code]) throw new Error('Sample ' + it.code + ' appears twice in this save.');
+    seen[it.code] = true;
+  });
+  var m = getMasters_();
+  var review = yes_(setting_('Require Review'));
+  var saved = [], failed = [];
+  withLock_(function () {
+    REQ_.samples = null;
+    REQ_.results = null;
+    var resMap = resultsByCode_();
+    var today = today_(), nowStr = now_();
+    var toDelete = [], toAppend = [], toUpdate = [];
+    var specCache = {};
+    items.forEach(function (item) {
+      var s = findBy_(allSamples_(), 'code', item.code);
+      if (!s) { failed.push({ code: item.code, errors: ['Sample not found.'] }); return; }
+      if (s.status !== STATUS.BOOKED && s.status !== STATUS.ENTERED) {
+        failed.push({ code: s.code, errors: ['Sample is ' + s.status + '; results can no longer be changed here.'] });
+        return;
+      }
+      var specs = specCache[s.typeCode] = specCache[s.typeCode] || specsFor_(s.typeCode, m);
+      var ev = Lib.evaluateSample(specs, item.values);
+      if (!ev.ok) { failed.push({ code: s.code, errors: ev.errors }); return; }
+      var remarks;
+      try { remarks = cleanText_(item.remarks, 300, 'Remarks'); } catch (e) { failed.push({ code: s.code, errors: [e.message] }); return; }
+      var finalResult = '', overrideReason = '';
+      if (!review) {
+        finalResult = item.finalResult || (ev.auto === 'Pass' || ev.auto === 'Fail' ? ev.auto : '');
+        if (finalResult !== 'Pass' && finalResult !== 'Fail') {
+          failed.push({ code: s.code, errors: ['No limit decides this sample — choose Pass or Fail.'] });
+          return;
+        }
+        overrideReason = cleanText_(item.overrideReason, 200, 'Override reason');
+        if ((ev.auto === 'Pass' || ev.auto === 'Fail') && finalResult !== ev.auto && !overrideReason) {
+          failed.push({ code: s.code, errors: ['Give a reason for changing the result from ' + ev.auto + ' to ' + finalResult + '.'] });
+          return;
+        }
+      }
+      (resMap[s.code] || []).forEach(function (r) { toDelete.push(r._row); });
+      ev.params.forEach(function (pr) {
+        toAppend.push({
+          'Sample Code': s.code, 'Parameter Code': pr.paramCode, Parameter: pr.paramName, Qualifier: pr.q || '',
+          Value: pr.v === null ? '' : String(pr.v), Exponent: pr.e === null ? '' : String(pr.e), 'Text Result': pr.text || '',
+          Display: pr.display, 'Numeric Value': pr.num === null ? '' : String(pr.num), Unit: pr.unit, Limit: pr.limit,
+          Result: pr.result, 'Entered By': user.username, 'Entered At': nowStr
+        });
+      });
+      var wasEntered = s.status === STATUS.ENTERED;
+      s.autoResult = ev.auto;
+      s.resultRemarks = remarks;
+      s.resultsBy = user.username;
+      s.resultsAt = nowStr;
+      s.reviewNote = '';
+      if (review) {
+        s.status = STATUS.ENTERED;
+        s.finalResult = '';
+      } else {
+        s.status = STATUS.REPORTED;
+        s.finalResult = finalResult;
+        s.overrideReason = overrideReason;
+        s.reviewedBy = user.username;
+        s.reviewedAt = nowStr;
+        s.reportingDate = today;
+      }
+      s.updatedBy = user.username;
+      s.updatedAt = nowStr;
+      toUpdate.push(s);
+      saved.push({ code: s.code, auto: ev.auto, status: s.status, finalResult: s.finalResult, params: ev.params, edited: wasEntered });
+    });
+    // Order matters: rewrite sample rows before deleting result rows (different tabs, so row numbers are safe).
+    saveSamples_(toUpdate);
+    deleteRows_('Results', toDelete);
+    appendRows_('Results', toAppend);
+  });
+  saved.forEach(function (x) {
+    audit_(user.username, x.edited ? 'Results corrected' : 'Results entered', x.code,
+      x.params.map(function (pr) { return pr.paramName + ' ' + pr.display + ' (' + pr.result + ')'; }).join('; ') +
+      ' → auto ' + x.auto + (x.finalResult ? ', final ' + x.finalResult : ''));
+  });
+  return {
+    saved: saved.map(function (x) { return { code: x.code, auto: x.auto, status: x.status, finalResult: x.finalResult }; }),
+    failed: failed
+  };
+}
+
+function actPendingReview_(p) {
+  var res = resultsByCode_();
+  var rows = allSamples_().filter(function (s) {
+    if (s.status !== STATUS.ENTERED) return false;
+    if (p.typeCode && s.typeCode !== p.typeCode) return false;
+    if (p.locationCode && s.locationCode !== p.locationCode) return false;
+    return true;
+  }).sort(function (a, b) { return a._row - b._row; });
+  return {
+    rows: rows.map(function (s) {
+      var o = publicSample_(s);
+      o.results = publicResults_(res[s.code]);
+      return o;
+    })
+  };
+}
+
+function actApprove_(p, user) {
+  var items = p.items || [];
+  if (!items.length) throw new Error('Select at least one sample.');
+  var approved = [], failed = [];
+  withLock_(function () {
+    REQ_.samples = null;
+    var today = today_(), nowStr = now_();
+    var toUpdate = [];
+    items.forEach(function (it) {
+      var s = findBy_(allSamples_(), 'code', it.code);
+      if (!s || s.status !== STATUS.ENTERED) { failed.push({ code: it.code, error: 'Not awaiting review.' }); return; }
+      var fr = it.finalResult || (s.autoResult === 'Pass' || s.autoResult === 'Fail' ? s.autoResult : '');
+      if (fr !== 'Pass' && fr !== 'Fail') { failed.push({ code: s.code, error: 'Choose Pass or Fail.' }); return; }
+      var reason = '';
+      try { reason = cleanText_(it.overrideReason, 200, 'Reason'); } catch (e) { failed.push({ code: s.code, error: e.message }); return; }
+      if ((s.autoResult === 'Pass' || s.autoResult === 'Fail') && fr !== s.autoResult && !reason) {
+        failed.push({ code: s.code, error: 'Give a reason for changing ' + s.autoResult + ' to ' + fr + '.' });
+        return;
+      }
+      s.finalResult = fr;
+      s.overrideReason = reason;
+      s.status = STATUS.REPORTED;
+      s.reviewedBy = user.username;
+      s.reviewedAt = nowStr;
+      s.reportingDate = today;
+      s.updatedBy = user.username;
+      s.updatedAt = nowStr;
+      toUpdate.push(s);
+      approved.push({ code: s.code, finalResult: fr, auto: s.autoResult, reason: reason });
+    });
+    saveSamples_(toUpdate);
+  });
+  approved.forEach(function (a) {
+    audit_(user.username, 'Approved', a.code, 'Final ' + a.finalResult + (a.reason ? ' (auto ' + a.auto + '; reason: ' + a.reason + ')' : ''));
+  });
+  return { approved: approved.map(function (a) { return a.code; }), failed: failed };
+}
+
+function actSendBack_(p, user) {
+  var note = cleanText_(p.note, 300, 'Note');
+  if (!note) throw new Error('Write a note for the analyst.');
+  return withLock_(function () {
+    REQ_.samples = null;
+    var s = sampleByCode_(p.code);
+    if (s.status !== STATUS.ENTERED) throw new Error('Sample is not awaiting review.');
+    s.status = STATUS.BOOKED;
+    s.reviewNote = note;
+    s.updatedBy = user.username;
+    s.updatedAt = now_();
+    saveSamples_([s]);
+    audit_(user.username, 'Sent back', s.code, note);
+    return true;
+  });
+}
+
+function actReopen_(p, user) {
+  var reason = cleanText_(p.reason, 300, 'Reason');
+  if (!reason) throw new Error('Give a reason for reopening.');
+  return withLock_(function () {
+    REQ_.samples = null;
+    var s = sampleByCode_(p.code);
+    if (s.status !== STATUS.REPORTED && s.status !== STATUS.REJECTED) throw new Error('Only reported or rejected samples can be reopened.');
+    var before = s.status + (s.finalResult ? ' ' + s.finalResult : '') + (s.reportingDate ? ' on ' + s.reportingDate : '') + (s.rejectReason ? ' (' + s.rejectReason + ')' : '');
+    var hasResults = (resultsByCode_()[s.code] || []).length > 0;
+    s.status = hasResults && yes_(setting_('Require Review')) ? STATUS.ENTERED : STATUS.BOOKED;
+    s.finalResult = '';
+    s.overrideReason = '';
+    s.reviewedBy = '';
+    s.reviewedAt = '';
+    s.reportingDate = '';
+    s.rejectReason = '';
+    s.reviewNote = 'Reopened: ' + reason;
+    s.updatedBy = user.username;
+    s.updatedAt = now_();
+    saveSamples_([s]);
+    audit_(user.username, 'Reopened', s.code, 'Was ' + before + '. Reason: ' + reason);
+    return { status: s.status };
+  });
+}
+
+// ======================================================================================
+// Reports
+// ======================================================================================
+function actSummary_(p) {
+  var range = p.kind === 'custom' ? Lib.customRange(p.from, p.to) : Lib.periodRange(p.kind || 'daily', p.date || today_());
+  var m = getMasters_();
+  var types = m.sampleTypes.filter(active_).map(function (t) { return { code: t.Code, name: t.Name }; });
+  var locations = m.locations.filter(active_).map(function (l) { return { code: l.Code, name: l['Location Name'] }; });
+  var s = Lib.summarize(allSamples_(), { from: range.from, to: range.to, today: today_(), types: types, locations: locations });
+  var res = resultsByCode_();
+  var brief = function (x) {
+    var o = publicSample_(x);
+    o.resultText = (res[x.code] || []).map(function (r) { return r.Parameter + ': ' + r.Display; }).join('; ');
+    return o;
+  };
+  s.failed = s.failed.map(brief);
+  s.overdue = s.overdue.map(brief);
+  s.range = range;
+  return s;
+}
+
+function actRegister_(p) {
+  var m = getMasters_();
+  var listed = actListSamples_(Object.assign({}, p, { limit: 3000 }));
+  var res = resultsByCode_();
+  var used = {};
+  listed.rows.forEach(function (s) { (res[s.code] || []).forEach(function (r) { used[r['Parameter Code']] = r.Parameter; }); });
+  var params = m.parameters.filter(function (x) { return used[x.Code]; }).map(function (x) { return { code: x.Code, name: x.Name }; });
+  Object.keys(used).forEach(function (c) { if (!findBy_(params, 'code', c)) params.push({ code: c, name: used[c] }); });
+  listed.rows.forEach(function (s) {
+    s.values = {};
+    (res[s.code] || []).forEach(function (r) { s.values[r['Parameter Code']] = { display: r.Display, result: r.Result, unit: r.Unit }; });
+  });
+  return { total: listed.total, params: params, rows: listed.rows };
+}
+
+function actTestReport_(p) {
+  var list;
+  if (p.bookingId) list = allSamples_().filter(function (s) { return s.bookingId === p.bookingId; });
+  else if (p.codes && p.codes.length) list = allSamples_().filter(function (s) { return p.codes.indexOf(s.code) >= 0; });
+  else if (p.locationCode && p.date) list = allSamples_().filter(function (s) { return s.locationCode === p.locationCode && s.bookingDate === p.date; });
+  else throw new Error('Choose a booking, or a location and date.');
+  list = list.filter(function (s) { return s.status !== STATUS.REJECTED; }).sort(function (a, b) { return a._row - b._row; });
+  if (!list.length) throw new Error('No samples found for this report.');
+  var m = getMasters_();
+  var loc = findBy_(m.locations, 'Code', list[0].locationCode) || {};
+  var res = resultsByCode_();
+  var methods = {};
+  m.parameters.forEach(function (x) { if (x.Method) methods[x.Name] = x.Method; });
+  return {
+    labName: setting_('Lab Name'), title: setting_('Report Title'), footer: setting_('Report Footer'), generatedAt: now_(),
+    location: { code: list[0].locationCode, name: list[0].locationName, company: list[0].company, address: loc.Address || '' },
+    bookingIds: list.map(function (s) { return s.bookingId; }).filter(function (v, i, a) { return a.indexOf(v) === i; }),
+    bookingDates: list.map(function (s) { return s.bookingDate; }).filter(function (v, i, a) { return a.indexOf(v) === i; }),
+    methods: methods,
+    samples: list.map(function (s) {
+      var o = publicSample_(s);
+      o.results = publicResults_(res[s.code]);
+      return o;
+    })
+  };
+}
+
+// ======================================================================================
+// Masters, users, settings (Admin)
+// ======================================================================================
+function actMasterList_(p) {
+  var def = MASTERS[p.master];
+  if (!def) throw new Error('Unknown master.');
+  var rows = readTable_(def.sheet).rows.sort(bySort_(def.label));
+  var refs = {};
+  def.fields.forEach(function (f) {
+    if (f.type === 'ref') {
+      var rdef = MASTERS[f.ref];
+      refs[f.ref] = readTable_(rdef.sheet).rows.sort(bySort_(rdef.label)).map(function (r) {
+        return { value: String(r[rdef.key[0]]), label: rdef.key[0] === rdef.label ? String(r[rdef.label]) : r[rdef.key[0]] + ' — ' + r[rdef.label], active: active_(r) };
+      });
+    }
+  });
+  return {
+    master: p.master, title: def.title, key: def.key, fields: def.fields, refs: refs,
+    rows: rows.map(function (r) {
+      var o = {};
+      def.fields.forEach(function (f) { o[f.name] = r[f.name] === undefined ? '' : r[f.name]; });
+      return o;
+    }),
+    masters: Object.keys(MASTERS).map(function (k) { return { key: k, title: MASTERS[k].title }; })
+  };
+}
+
+function actMasterSave_(p, user) {
+  var def = MASTERS[p.master];
+  if (!def) throw new Error('Unknown master.');
+  var rec = p.record || {};
+  var errors = [];
+  var clean = {};
+  var m = getMasters_();
+  def.fields.forEach(function (f) {
+    var v = rec[f.name];
+    if (f.type === 'bool') { clean[f.name] = yes_(v) ? 'Yes' : 'No'; return; }
+    v = String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim();
+    if (f.name === 'Code' || (f.pattern && def.key.indexOf(f.name) >= 0)) v = v.toUpperCase();
+    if (f.required && !v) { errors.push(f.name + ' is required.'); return; }
+    if (v && f.pattern && !new RegExp(f.pattern).test(v)) errors.push(f.name + ' must match ' + f.pattern.replace(/[\^$]/g, '') + ' (capital letters/digits).');
+    if (v && f.type === 'number') {
+      var n = num_(v);
+      if (n === null) errors.push(f.name + ' must be a number.');
+      else if (f.min !== undefined && n < f.min) errors.push(f.name + ' must be at least ' + f.min + '.');
+    }
+    if (v && f.type === 'select' && f.options.indexOf(v) < 0) errors.push(f.name + ' must be one of: ' + f.options.filter(String).join(', '));
+    if (v && f.type === 'ref') {
+      var rdef = MASTERS[f.ref];
+      if (!findBy_(m[f.ref], rdef.key[0], v)) errors.push(f.name + ' "' + v + '" does not exist in ' + rdef.title + '.');
+    }
+    if (v.length > 300) errors.push(f.name + ' is too long.');
+    clean[f.name] = v;
+  });
+  if (p.master === 'specs') validateSpec_(clean, errors);
+  if (errors.length) throw new Error(errors.join('\n'));
+
+  return withLock_(function () {
+    var table = readTable_(def.sheet);
+    var keyOf = function (r) { return def.key.map(function (k) { return String(r[k]).toUpperCase(); }).join('||'); };
+    var existing = null;
+    table.rows.forEach(function (r) { if (keyOf(r) === keyOf(clean)) existing = r; });
+    if (p.isNew) {
+      if (existing) throw new Error('A record with this ' + def.key.join(' + ') + ' already exists.');
+      appendRows_(def.sheet, [clean]);
+      audit_(user.username, 'Master added', '', def.title + ': ' + keyOf(clean));
+    } else {
+      if (!existing) throw new Error('Record not found (key fields cannot be changed).');
+      var changes = [];
+      def.fields.forEach(function (f) {
+        if (String(existing[f.name]) !== String(clean[f.name])) changes.push(f.name + ': "' + existing[f.name] + '" → "' + clean[f.name] + '"');
+        existing[f.name] = clean[f.name];
+      });
+      if (changes.length) {
+        updateRows_(def.sheet, [existing]);
+        audit_(user.username, 'Master edited', '', def.title + ' ' + keyOf(clean) + ': ' + changes.join('; '));
+      }
+    }
+    bumpMasters_();
+    return true;
+  });
+}
+
+function validateSpec_(c, errors) {
+  var type = c['Result Type'];
+  var lt = c['Limit Type'];
+  var opts = Lib.splitList(c.Options);
+  var min = num_(c.Min), max = num_(c.Max);
+  if (type === 'Qualitative') {
+    if (opts.length < 2) errors.push('Qualitative results need at least two Options, e.g. Absent|Present.');
+    if (lt && lt !== 'Allowed Values' && lt !== 'Report Only') errors.push('Qualitative results use "Allowed Values" (or Report Only) as limit type.');
+    if (lt === 'Allowed Values') {
+      var allowed = Lib.splitList(c['Allowed Values']);
+      if (!allowed.length) errors.push('List the passing value(s) in Allowed Values, e.g. Absent.');
+      allowed.forEach(function (a) {
+        if (!opts.some(function (o) { return o.toLowerCase() === a.toLowerCase(); })) errors.push('Allowed value "' + a + '" is not one of the Options.');
+      });
+    }
+  } else {
+    if (lt === 'Allowed Values') errors.push('Numeric results use Max, Min or Range limits.');
+    if ((lt === 'Max' || lt === 'Range') && max === null) errors.push('Enter the Max limit.');
+    if ((lt === 'Min' || lt === 'Range') && min === null) errors.push('Enter the Min limit.');
+    if (lt === 'Range' && min !== null && max !== null && min > max) errors.push('Min is greater than Max.');
+  }
+}
+
+function actUserList_() {
+  return {
+    roles: ROLES,
+    rows: readTable_('Users').rows.map(function (r) {
+      return {
+        username: r.Username, fullName: r['Full Name'], email: r.Email, roles: parseRoles_(r.Roles), active: active_(r),
+        mustChange: yes_(r['Must Change Password']), lastLogin: r['Last Login']
+      };
+    })
+  };
+}
+
+function actUserSave_(p, user) {
+  var username = String(p.username || '').trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,30}$/.test(username)) throw new Error('Username: 3–30 characters, lowercase letters, digits, dot, dash or underscore.');
+  var fullName = cleanText_(p.fullName, 80, 'Full name');
+  if (!fullName) throw new Error('Full name is required.');
+  var email = cleanText_(p.email, 120, 'Email');
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Email looks invalid.');
+  var roles = (p.roles || []).filter(function (r) { return ROLES.indexOf(r) >= 0; });
+  if (!roles.length) throw new Error('Choose at least one role.');
+  var active = !!p.active;
+  return withLock_(function () {
+    var row = userRow_(username);
+    if (p.isNew) {
+      if (row) throw new Error('Username already exists.');
+      var pwd = tempPassword_();
+      createUser_({ username: username, fullName: fullName, email: email, roles: roles, active: active }, pwd);
+      audit_(user.username, 'User added', '', username + ' (' + roles.join(', ') + ')');
+      return { tempPassword: pwd };
+    }
+    if (!row) throw new Error('User not found.');
+    if (username === user.username && (!active || roles.indexOf('Admin') < 0)) throw new Error('You cannot remove your own Admin role or deactivate yourself.');
+    var before = row.Roles + (active_(row) ? '' : ' (inactive)');
+    row['Full Name'] = fullName;
+    row.Email = email;
+    row.Roles = roles.join(', ');
+    row.Active = active ? 'Yes' : 'No';
+    updateRows_('Users', [row]);
+    audit_(user.username, 'User edited', '', username + ': ' + before + ' → ' + row.Roles + (active ? '' : ' (inactive)'));
+    return {};
+  });
+}
+
+function actUserResetPassword_(p, user) {
+  return { tempPassword: withLock_(function () { return resetPassword_(p.username, user.username); }) };
+}
+
+function actSettingsGet_() {
+  var map = settingsMap_();
+  return { rows: SETTINGS.map(function (s) { return { key: s.key, value: map[s.key], desc: s.desc }; }), tokens: Lib.CODE_TOKENS };
+}
+
+function actSettingsSave_(p, user) {
+  var vals = p.values || {};
+  var cur = settingsMap_();
+  var next = {};
+  SETTINGS.forEach(function (s) { next[s.key] = vals[s.key] === undefined ? cur[s.key] : String(vals[s.key]).trim(); });
+  var errors = [];
+  var tErr = Lib.validateCodeTemplate(next['Sample Code Template'], next['Sequence Reset']);
+  if (tErr) errors.push(tErr);
+  var digits = num_(next['Sequence Digits']);
+  if (digits === null || digits < 1 || digits > 8 || Math.floor(digits) !== digits) errors.push('Sequence Digits must be a whole number 1–8.');
+  ['Require Review'].forEach(function (k) { if (['Yes', 'No'].indexOf(next[k]) < 0) errors.push(k + ' must be Yes or No.'); });
+  var back = num_(next['Max Backdate Days']);
+  if (back === null || back < 0) errors.push('Max Backdate Days must be 0 or more.');
+  var hours = num_(next['Session Hours']);
+  if (hours === null || hours <= 0 || hours > 6) errors.push('Session Hours must be between 0.25 and 6.');
+  if (!/^[A-Za-z_]+(\/[A-Za-z_+\-]+)+$/.test(next.Timezone || '')) errors.push('Timezone is not valid (e.g. Asia/Kolkata).');
+  if (errors.length) throw new Error(errors.join('\n'));
+  return withLock_(function () {
+    var rows = readTable_('Settings').rows;
+    var changes = [];
+    SETTINGS.forEach(function (s) {
+      var r = findBy_(rows, 'Key', s.key);
+      if (!r) { appendRows_('Settings', [{ Key: s.key, Value: next[s.key], Description: s.desc }]); return; }
+      if (String(r.Value) !== next[s.key]) {
+        changes.push(s.key + ': "' + r.Value + '" → "' + next[s.key] + '"');
+        r.Value = next[s.key];
+        updateRows_('Settings', [r]);
+      }
+    });
+    if (changes.length) audit_(user.username, 'Settings changed', '', changes.join('; '));
+    REQ_.settings = null;
+    return true;
+  });
+}
+
+// ------------------------------------------------------------------- legacy import
+/**
+ * Reads locations from the old "Booking DLF" sheet ('Location List' tab: name, code) and picks,
+ * for each code, the name most recently used in 'Booking Data'. Adds only codes not present yet.
+ */
+function importLegacyLocations_(spreadsheetId) {
+  if (!spreadsheetId) throw new Error('Enter the spreadsheet ID of the old sheet.');
+  var legacy = SpreadsheetApp.openById(spreadsheetId);
+  var list = legacy.getSheetByName('Location List');
+  if (!list) throw new Error('The old sheet has no "Location List" tab.');
+  var pairs = list.getRange(2, 1, Math.max(list.getLastRow() - 1, 1), 2).getValues()
+    .filter(function (r) { return r[0] && r[1]; })
+    .map(function (r) { return { name: String(r[0]).trim(), code: String(r[1]).trim().toUpperCase() }; });
+  var lastIndex = {};
+  var booking = legacy.getSheetByName('Booking Data');
+  if (booking && booking.getLastRow() > 2) {
+    booking.getRange(3, 3, booking.getLastRow() - 2, 1).getValues().forEach(function (r, i) {
+      var n = String(r[0]).trim();
+      if (n) lastIndex[n] = i;
+    });
+  }
+  var best = {};
+  pairs.forEach(function (p) {
+    var score = lastIndex[p.name] === undefined ? -1 : lastIndex[p.name];
+    if (!best[p.code] || score > best[p.code].score) best[p.code] = { name: p.name, score: score };
+  });
+  var existing = readTable_('M_Locations').rows.map(function (r) { return String(r.Code).toUpperCase(); });
+  var added = [], skipped = [];
+  Object.keys(best).sort().forEach(function (code, i) {
+    if (existing.indexOf(code) >= 0) { skipped.push(code); return; }
+    var parsed = splitLegacyLocation_(best[code].name, code);
+    added.push({ Code: code, 'Location Name': parsed.site, Company: parsed.company, Address: '', 'Contact Person': '', 'Contact Mobile': '', 'Sort Order': i + 1, Active: 'Yes' });
+  });
+  if (added.length) appendRows_('M_Locations', added);
+  bumpMasters_();
+  return { added: added.map(function (a) { return a.Code + ' ' + a['Location Name']; }), skipped: skipped };
+}
+
+/** "Company Name (Unit info) (Site Name)-A" → { company: 'Company Name (Unit info)', site: 'Site Name' } */
+function splitLegacyLocation_(name, code) {
+  var s = String(name).replace(new RegExp('\\s*-\\s*' + code + '\\s*$'), '').trim();
+  var m = /^(.*)\(([^()]*)\)\s*$/.exec(s);
+  if (!m) return { company: '', site: s };
+  return { company: m[1].trim(), site: m[2].trim() };
+}
+
+function actImportLegacyLocations_(p, user) {
+  var id = String(p.spreadsheetId || setting_('Legacy Spreadsheet ID') || '').trim();
+  var res = withLock_(function () { return importLegacyLocations_(id); });
+  audit_(user.username, 'Imported locations', '', res.added.join('; '));
+  return res;
+}

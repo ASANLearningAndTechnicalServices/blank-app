@@ -1,0 +1,221 @@
+/**
+ * Browser walk-through of the real UI against the local preview server.
+ *   node tests/ui.e2e.js [screenshotDir]
+ * Fails on any page error or console error.
+ */
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const path = require('path');
+const { start } = require('../dev/server');
+
+const shots = process.argv[2];
+async function shot(page, name) {
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.innerHTML = ''; });
+  if (shots) await page.screenshot({ path: path.join(shots, name + '.png'), fullPage: true }); }
+
+(async () => {
+  const { server } = await start(0);
+  const url = 'http://localhost:' + server.address().port + '/';
+  const browser = await chromium.launch();
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('dialog', (d) => d.accept());
+  const step = (s) => console.log('✓ ' + s);
+  const toastText = async () => (await page.locator('#toast .toast-item').last().textContent()) || '';
+
+  try {
+    await page.goto(url);
+    await page.fill('#lg-user', 'admin');
+    await page.fill('#lg-pass', 'wrong-pass1');
+    await page.click('#lg-btn');
+    await page.waitForSelector('.toast-item.error');
+    assert.match(await toastText(), /Invalid/);
+    await page.fill('#lg-pass', 'AdminPass123');
+    await page.click('#lg-btn');
+    await page.waitForSelector('#nav button.active');
+    await page.waitForSelector('.card .v');
+    assert.equal(await page.locator('#nav button').count(), 9);
+    await shot(page, '01-dashboard');
+    step('login + dashboard');
+
+    // ---- New booking: two samples, category required for water
+    await page.click('#nav button[data-view=booking]');
+    await page.selectOption('[data-h=locationCode]', 'A');
+    assert.equal(await page.inputValue('[data-h=concernedPerson]'), 'Chef Demo', 'contact pre-filled from location');
+    await page.selectOption('[data-h=collectedBy]', 'Collector Two');
+    await page.selectOption('.line-card[data-i="0"] [data-f=typeCode]', 'WT');
+    await page.fill('.line-card[data-i="0"] [data-f=details]', 'Bakery tap');
+    await page.click('#bk-save');
+    await page.waitForSelector('.toast-item.error');
+    assert.match(await toastText(), /category of sample 1/);
+    await page.selectOption('.line-card[data-i="0"] [data-f=category]', 'Tap Water');
+    assert.equal(await page.inputValue('.line-card[data-i="0"] [data-f=packaging]'), 'Plastic Container', 'type defaults applied');
+    await page.click('#bk-add');
+    await page.selectOption('.line-card[data-i="1"] [data-f=typeCode]', 'FD');
+    await page.fill('.line-card[data-i="1"] [data-f=details]', 'Veg Biryani');
+    assert.equal(await page.locator('.line-card[data-i="1"] [data-f=batchNo]').count(), 1, 'food shows batch fields');
+    await page.fill('.line-card[data-i="1"] [data-f=batchNo]', 'LOT-7');
+    await shot(page, '02-booking-form');
+    await page.click('#bk-save');
+    await page.waitForSelector('text=Booking saved');
+    const codes = await page.locator('#main .report td.mono').allTextContents();
+    assert.equal(codes.length, 2);
+    assert.match(codes[0], /^DLF\/A\/\d{6}\/WT\/\d{5}$/);
+    assert.match(codes[1], /^DLF\/A\/\d{6}\/FD\/\d{5}$/);
+    await shot(page, '03-booking-saved');
+    step('booking created: ' + codes.join(', '));
+
+    // ---- Results entry for the new water sample
+    await page.click('#nav button[data-view=results]');
+    await page.click('#rs-tabs button[data-t=WT]');
+    const row = page.locator(`#rs-out tr[data-code="${codes[0]}"]`);
+    await row.waitFor();
+    await row.locator('select[data-param=COLI]').selectOption('Absent');
+    await row.locator('select[data-param=ECOLI]').selectOption('Absent');
+    await page.click('#rs-save');
+    await row.locator('.row-msg.ok').waitFor();
+    assert.match(await row.locator('.row-msg').textContent(), /Saved · auto Pass/);
+    step('water results saved (auto Pass)');
+
+    await page.click('#rs-tabs button[data-t=FD]');
+    const frow = page.locator(`#rs-out tr[data-code="${codes[1]}"]`);
+    await frow.waitFor();
+    await frow.locator('[data-param=TPC] .v').fill('2.9');
+    await frow.locator('[data-param=TPC] .e').selectOption('3');
+    await frow.locator('[data-param=COLI] .q').selectOption('<');
+    await frow.locator('[data-param=COLI] .v').fill('10');
+    await page.click('#rs-save');
+    await frow.locator('.row-msg.err').waitFor();
+    assert.match(await frow.locator('.row-msg').textContent(), /E\. coli: choose a result/);
+    await frow.locator('select[data-param=ECOLI]').selectOption('Absent');
+    await frow.locator('[data-param=YM] .q').selectOption('<');
+    await frow.locator('[data-param=YM] .v').fill('10');
+    await shot(page, '04-results-entry');
+    await page.click('#rs-save');
+    await frow.locator('.row-msg.ok').waitFor();
+    assert.match(await frow.locator('.row-msg').textContent(), /Needs decision/);
+    step('food results: validation error shown, then saved (no limits → needs decision)');
+
+    // ---- Review
+    await page.click('#nav button[data-view=review]');
+    const rv = page.locator(`#rv-out tr[data-code="${codes[1]}"]`);
+    await rv.waitFor();
+    await shot(page, '05-review');
+    await rv.locator('.sel').check();
+    await page.click('#rv-approve');
+    await rv.locator('.row-msg.err').waitFor();
+    assert.match(await rv.locator('.row-msg').textContent(), /Choose Pass or Fail/);
+    await rv.locator('.fr').selectOption('Pass');
+    const wv = page.locator(`#rv-out tr[data-code="${codes[0]}"]`);
+    await wv.locator('.sel').check();
+    await page.click('#rv-approve');
+    await wv.waitFor({ state: 'detached' });
+    await rv.waitFor({ state: 'detached' });
+    step('review: approved both');
+
+    // ---- Samples register + detail modal
+    await page.click('#nav button[data-view=samples]');
+    const srow = page.locator(`#sm-out tr[data-code="${codes[1]}"]`);
+    await srow.waitFor();
+    assert.match(await srow.textContent(), /2\.9 × 10³/);
+    await shot(page, '06-samples');
+    await srow.click();
+    await page.waitForSelector('#modal-body .kv');
+    assert.match(await page.textContent('#modal-body'), /Reported/);
+    assert.match(await page.textContent('#modal-body'), /LOT-7/);
+    await shot(page, '07-sample-detail');
+    await page.click('#modal-body [data-a=report]');
+    await page.waitForSelector('#tr-out .report');
+    assert.match(await page.textContent('#tr-out'), /Veg Biryani/);
+    assert.doesNotMatch(await page.textContent('#tr-out'), /PROVISIONAL/);
+    await shot(page, '08-test-report');
+    step('register, sample detail and test report');
+
+    // ---- Summaries
+    await page.click('.tabs button[data-t=summary]');
+    await page.waitForSelector('#su-out h2');
+    await page.selectOption('#su-kind', 'weekly');
+    await page.click('#su-go');
+    await page.waitForSelector('#su-out h2:has-text("Week")');
+    assert.match(await page.textContent('#su-out'), /Day by day/);
+    await shot(page, '09-summary-weekly');
+    await page.selectOption('#su-kind', 'monthly');
+    await page.click('#su-go');
+    await page.waitForSelector('#su-out h2:has-text("20")');
+    assert.match(await page.textContent('#su-out'), /Failed samples/);
+    step('daily / weekly / monthly summaries');
+
+    // ---- Masters: set a food TPC limit
+    await page.click('#nav button[data-view=masters]');
+    await page.click('.tabs button[data-m=specs]');
+    await page.waitForSelector('h2:has-text("Parameters & Limits")');
+    await shot(page, '10-masters-specs');
+    const tpc = page.locator('#main tr.clickable', { hasText: 'Total Plate Count' }).first();
+    await tpc.click();
+    await page.waitForSelector('#me-form');
+    await page.selectOption('#me-form [name="Limit Type"]', 'Max');
+    await page.click('#me-save');
+    await page.waitForSelector('.toast-item.error');
+    assert.match(await toastText(), /Enter the Max limit/);
+    await page.fill('#me-form [name="Max"]', '100000');
+    await page.fill('#me-form [name="Unit"]', 'cfu/g');
+    await page.click('#me-save');
+    await page.waitForSelector('#modal.hidden', { state: 'attached' });
+    await page.waitForSelector('#main td:has-text("≤ 100000 cfu/g")');
+    step('masters: limit validated and saved');
+
+    // ---- Users: add user → temp password
+    await page.click('#nav button[data-view=users]');
+    await page.click('#us-add');
+    await page.fill('#ue-form [name=username]', 'analyst2');
+    await page.fill('#ue-form [name=fullName]', 'Analyst Two');
+    await page.check('#ue-form input[value=Analyst]');
+    await page.click('#ue-save');
+    await page.waitForSelector('.temp-pass');
+    assert.match(await page.textContent('.temp-pass'), /^[A-Za-z0-9]{10}$/);
+    await page.click('#modal-body [data-action=close-modal]');
+    step('user created with one-time password');
+
+    // ---- Settings preview
+    await page.click('#nav button[data-view=settings]');
+    await page.waitForSelector('#st-ex');
+    assert.match(await page.textContent('#st-ex'), /^DLF\/A\/\d{6}\/WT\/00001$/);
+    step('settings');
+
+    // ---- Viewer sees only read-only screens
+    await page.click('#btn-out');
+    await page.waitForSelector('#lg-user');
+    await page.fill('#lg-user', 'admin');
+    await page.fill('#lg-pass', 'AdminPass123');
+    await page.click('#lg-btn');
+    await page.waitForSelector('#nav button.active');
+
+    // ---- Phone layout
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    phone.on('pageerror', (e) => errors.push('pageerror(phone): ' + e.message));
+    await phone.goto(url);
+    await phone.fill('#lg-user', 'admin');
+    await phone.fill('#lg-pass', 'AdminPass123');
+    await phone.click('#lg-btn');
+    await phone.waitForSelector('#nav button.active');
+    await phone.click('#nav button[data-view=booking]');
+    await phone.waitForSelector('#bk-form');
+    const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow <= 0, 'no horizontal page scroll on phone (overflow ' + overflow + 'px)');
+    await shot(phone, '11-phone-booking');
+    step('phone layout has no horizontal scroll');
+
+    assert.deepEqual(errors, [], 'no browser errors');
+    console.log('\nUI walk-through passed.');
+  } catch (e) {
+    console.error('UI test failed:', e.message);
+    console.error('Browser errors:', errors);
+    await shot(page, 'zz-failure').catch(() => {});
+    process.exitCode = 1;
+  } finally {
+    await browser.close();
+    server.close();
+  }
+})();
