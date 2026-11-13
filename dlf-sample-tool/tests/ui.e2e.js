@@ -145,7 +145,12 @@ async function shot(page, name) {
     await page.click('#su-go');
     await page.waitForSelector('#su-out h2:has-text("20")');
     assert.match(await page.textContent('#su-out'), /Failed samples/);
-    step('daily / weekly / monthly summaries');
+    await page.selectOption('#su-kind', 'yearly');
+    await page.click('#su-go');
+    await page.waitForSelector('#su-out h3:has-text("Month by month")');
+    assert.equal(await page.locator('#su-out h3:has-text("Month by month") + .table-wrap tbody tr').count(), 12);
+    await shot(page, '12-summary-yearly');
+    step('daily / weekly / monthly / yearly summaries');
 
     // ---- Masters: set a food TPC limit
     await page.click('#nav button[data-view=masters]');

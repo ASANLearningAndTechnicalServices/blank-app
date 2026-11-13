@@ -8,6 +8,8 @@ The app covers four areas:
 - **Reports:** a register you can search and export, and a printable test report.
 - **Summaries:** daily, weekly, monthly or a custom range, by location and sample type, with turnaround, failed samples and overdue samples.
 
+**Where things live:** the Google Sheet *is* the database. The app writes every booking and result to it and reads everything back from it. This repository only stores the code you paste into Apps Script; no data is ever written here.
+
 **Masters** hold the lists the app uses: locations, sample types, categories, parameters, limits, packaging, units, staff and reject reasons. To add a location, sample type, parameter or limit, you add a row. You never edit code.
 
 ---
@@ -30,6 +32,7 @@ Use the Google account that should own the data, for example the booking account
 4. **Import the locations** from the old sheet. Use **DLF Tool → Import locations from old sheet** and paste the ID of the old *Booking DLF* sheet (the long part of its URL).
    - The import takes the latest name used for each location code (A, B, …) and splits it into *Company* and *Location Name*.
    - Check the result in the `M_Locations` tab. Contact person and mobile can be added there or in the app.
+   - **Import past samples:** use **DLF Tool → Import past samples from old sheet**, or **Settings → Import past samples** in the app (section 7).
 5. **Deploy.** In the Apps Script editor, choose **Deploy → New deployment → type: Web app**.
    - *Execute as:* **Me**.
    - *Who has access:* **Anyone with a Google account**. Collectors may use personal Gmail accounts. If everyone is on fraclabs.org, choose the organisation instead.
@@ -120,19 +123,47 @@ The template, number of digits and number reset (Never / Yearly / Monthly / Dail
 **Choosing a period:**
 
 - **Daily** shows one date.
+- **Yearly** covers the year of the date you pick and shows a month-by-month table.
 - **Weekly** runs Monday–Sunday and includes any date you pick in that week.
 - **Monthly** covers the month of the date you pick.
 - **Custom** takes any range up to one year.
 
 **What it shows:**
 
-- **Booking-based counts:** received, rejected, tested, pass, fail and pending for samples *booked* in the period. They are broken down by location × sample type, plus a day-by-day table.
+- **Booking-based counts:** received, rejected, tested, pass, fail and pending for samples *booked* in the period. They are broken down by location × sample type, plus a day-by-day table (month-by-month for long periods).
 - **Turnaround:** reports *issued* in the period, the share issued by the due date, and the average and longest TAT.
 - **Lists:** failed samples, and samples overdue as of today.
 
 Summaries can be printed or exported as CSV. The **Samples** screen exports the full register with one column per parameter.
 
-## 7. Where the data lives
+## 7. Past data from the old "Booking DLF" sheet
+
+The history import copies every row of the old **Booking Data** tab into `Samples` and its results into `Results`, so past summaries, registers and test reports work in the app.
+
+- **Old codes are kept** (e.g. `LOC-K/2382/Food/1`). New bookings use the new format.
+- **Results** are converted into the new structure. `2.9X10^3`, `2.9 x 10^3` and `2.9*10^3` all become `2.9 × 10³`. A handful of typos that can't be read as numbers are kept exactly as typed.
+- **Status:**
+  - *Rejected* in the old Remarks becomes Rejected.
+  - A Pass/Fail value becomes Reported, with the old Pass/Fail as the final result.
+  - No result becomes Booked, so pending samples can be finished in the new tool.
+- **Booking ID:** imported samples get `OLD-yymmdd-<location>`, so a past day's report for a location can be printed.
+- **Running it:** each run imports up to 4,000 samples (Apps Script runs are limited to 6 minutes). Run it again until it reports nothing remaining. Samples already imported are skipped, so re-running is always safe.
+
+Tested against a copy of the real data:
+
+- All 12,093 rows imported with no problems, plus all 28,335 result values.
+- The 2026 figures match the old Summary tab: 3,130 samples, 3,054 Pass, 37 Fail, 39 pending.
+- November 2026 matches the old Summary tab location by location.
+
+**Switching over:**
+
+1. Choose a day and stop new entries in the old Google Form (Responses → turn off "Accepting responses").
+2. Run the history import one last time. It adds only rows not yet imported.
+3. From then on, book and enter results only in the new tool.
+
+Old codes are calculated from row numbers in the old sheet, so don't sort, insert or delete rows there between imports.
+
+## 8. Where the data lives
 
 | Tab | Contents |
 |---|---|
@@ -146,14 +177,14 @@ Summaries can be printed or exported as CSV. The **Samples** screen exports the 
 
 Statuses are **Booked** (awaiting results), **Results Entered** (awaiting review), **Reported** and **Rejected**.
 
-## 8. Notes and limits
+## 9. Notes and limits
 
-- Google Sheets handles this volume comfortably. The old sheet averaged about 4,000 samples a year.
+- Google Sheets handles this volume comfortably. The old sheet averaged about 4,000 samples a year. With the full history (about 12,000 samples and 28,000 result values), screens that read every sample, such as summaries and the register, may take a few seconds to load.
 - If a browser blocks the CSV download inside the Apps Script page, use **Print → Save as PDF**, or open the data sheet.
 - Sign-in lasts up to 6 hours of inactivity (Settings → Session Hours). Five wrong passwords lock the account for 15 minutes. An admin can reset any password from **Users**, or from **DLF Tool → Reset a user password** in the sheet.
-- History from the old sheet is not imported; new codes start at 00001. The old sheet can stay read-only for past reports.
+- New codes start at 00001. Imported samples keep their old codes, and the two formats can't collide.
 
-## 9. Development
+## 10. Development
 
 The `.gs` files run unchanged in Node against an in-memory imitation of the Apps Script services (`tests/gas-mock.js`).
 

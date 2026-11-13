@@ -873,14 +873,14 @@
     st.from = st.from || addDays(today(), -6);
     st.to = st.to || today();
     body.innerHTML = '<div class="panel no-print"><div class="panel-head"><h2>Summary</h2></div><div class="grid">' +
-      field('Period', '<select id="su-kind">' + options([{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly (Mon–Sun)' }, { value: 'monthly', label: 'Monthly' }, { value: 'custom', label: 'Custom range' }], st.kind) + '</select>') +
+      field('Period', '<select id="su-kind">' + options([{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly (Mon–Sun)' }, { value: 'monthly', label: 'Monthly' }, { value: 'yearly', label: 'Yearly' }, { value: 'custom', label: 'Custom range' }], st.kind) + '</select>') +
       '<div id="su-dates" class="grid" style="grid-column: span 2"></div></div>' +
       '<div class="actions"><button class="btn primary" id="su-go">Show summary</button><button class="btn" id="su-print">Print</button><button class="btn" id="su-csv">Export CSV</button></div></div>' +
       '<div id="su-out"></div>';
     var dates = function () {
       $('#su-dates', body).innerHTML = st.kind === 'custom'
         ? field('From', '<input type="date" id="su-from" value="' + esc(st.from) + '">') + field('To', '<input type="date" id="su-to" value="' + esc(st.to) + '">')
-        : field(st.kind === 'daily' ? 'Date' : st.kind === 'weekly' ? 'Any date in the week' : 'Any date in the month', '<input type="date" id="su-date" value="' + esc(st.date) + '">');
+        : field(st.kind === 'daily' ? 'Date' : st.kind === 'weekly' ? 'Any date in the week' : st.kind === 'yearly' ? 'Any date in the year' : 'Any date in the month', '<input type="date" id="su-date" value="' + esc(st.date) + '">');
     };
     dates();
     $('#su-kind', body).addEventListener('change', function () { st.kind = this.value; dates(); });
@@ -911,9 +911,12 @@
         rows.push([], ['Failed samples'], ['Sample Code', 'Booking Date', 'Location', 'Type', 'Details', 'Results', 'Reported']);
         d.failed.forEach(function (s) { rows.push([s.code, s.bookingDate, s.locationName, s.typeName, s.details, s.resultText, s.reportingDate]); });
       }
-      if (st.kind !== 'daily') {
-        rows.push([], ['Day by day'], ['Date'].concat(d.types.map(function (t) { return t.name; })).concat(['Received', 'Rejected', 'Reported']));
-        d.daily.forEach(function (r) { rows.push([r.date].concat(d.types.map(function (t) { return r.byType[t.code] || 0; })).concat([r.received, r.rejected, r.reported])); });
+      if (d.from !== d.to) {
+        var long = d.daily.length > 62;
+        rows.push([], [long ? 'Month by month' : 'Day by day'], [long ? 'Month' : 'Date'].concat(d.types.map(function (t) { return t.name; })).concat(['Received', 'Rejected', 'Pass', 'Fail', 'Reports issued']));
+        (long ? d.monthly : d.daily).forEach(function (r) {
+          rows.push([long ? r.label : r.date].concat(d.types.map(function (t) { return r.byType[t.code] || 0; })).concat([r.received, r.rejected, r.pass, r.fail, r.reported]));
+        });
       }
       downloadCsv('summary_' + d.from + '_' + d.to + '.csv', rows);
     });
@@ -940,11 +943,12 @@
       '<td class="num">' + T.tested + '</td><td class="num">' + T.pass + '</td><td class="num">' + T.fail + '</td><td class="num">' + T.pending + '</td><td class="num">' + T.rejected + '</td></tr>' +
       '</tbody></table></div>';
     if (d.from !== d.to) {
-      html += '<h3 style="margin-top:16px">Day by day</h3><div class="table-wrap"><table><thead><tr><th>Date</th>' + typeHeads +
-        '<th class="num">Received</th><th class="num">Rejected</th><th class="num">Reports issued</th></tr></thead><tbody>' +
-        d.daily.map(function (r) {
-          return '<tr><td class="nowrap">' + esc(fmtDate(r.date)) + '</td>' + d.types.map(function (t) { return '<td class="num">' + (r.byType[t.code] || 0) + '</td>'; }).join('') +
-            '<td class="num">' + r.received + '</td><td class="num">' + r.rejected + '</td><td class="num">' + r.reported + '</td></tr>';
+      var long = d.daily.length > 62;
+      html += '<h3 style="margin-top:16px">' + (long ? 'Month by month' : 'Day by day') + '</h3><div class="table-wrap"><table><thead><tr><th>' + (long ? 'Month' : 'Date') + '</th>' + typeHeads +
+        '<th class="num">Received</th><th class="num">Rejected</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Reports issued</th></tr></thead><tbody>' +
+        (long ? d.monthly : d.daily).map(function (r) {
+          return '<tr><td class="nowrap">' + esc(long ? r.label : fmtDate(r.date)) + '</td>' + d.types.map(function (t) { return '<td class="num">' + (r.byType[t.code] || 0) + '</td>'; }).join('') +
+            '<td class="num">' + r.received + '</td><td class="num">' + r.rejected + '</td><td class="num">' + r.pass + '</td><td class="num">' + r.fail + '</td><td class="num">' + r.reported + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     }
     html += '<h3 style="margin-top:16px">Failed samples</h3>' + (d.failed.length ? '<div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Booked</th><th>Location</th><th>Type</th><th>Details</th><th>Results</th><th>Reported</th></tr></thead><tbody>' +
@@ -1178,8 +1182,32 @@
           else input = '<input type="text" name="' + esc(r.key) + '" value="' + esc(r.value) + '">';
           return field(r.key, input, { help: r.desc });
         }).join('') + '</div><div class="callout small" style="margin-top:12px">Example of the next sample code: <b class="mono" id="st-ex"></b></div>' +
-        '<div class="actions"><button class="btn primary" type="submit" id="st-save">Save settings</button></div></form></div>';
+        '<div class="actions"><button class="btn primary" type="submit" id="st-save">Save settings</button></div></form></div>' +
+        '<div class="panel"><div class="panel-head"><h3>Old Booking DLF sheet</h3></div>' +
+        '<p class="muted small">Copies past samples and results (with their old codes) so past summaries and reports work here. Uses "Legacy Spreadsheet ID" above — save it first. ' +
+        'Safe to run again: samples already imported are skipped, so a later run only adds new rows. Large sheets import in parts of 4,000 samples; press the button until nothing remains.</p>' +
+        '<div class="actions"><button class="btn" id="st-imp-loc">Import locations</button><button class="btn primary" id="st-imp-hist">Import past samples</button></div><div id="st-imp-out" class="small" style="margin-top:8px;white-space:pre-line"></div></div>';
       var form = $('#st-form', main);
+      $('#st-imp-loc', main).addEventListener('click', function () {
+        run(this, function () {
+          return call('importLegacyLocations', {}).then(function (r) {
+            $('#st-imp-out', main).textContent = 'Locations added: ' + r.added.length + (r.added.length ? ' (' + r.added.join(', ') + ')' : '') + '. Already present: ' + r.skipped.length + '.';
+            return refreshInit();
+          });
+        });
+      });
+      $('#st-imp-hist', main).addEventListener('click', function () {
+        if (!confirm('Import past samples from the old sheet now? This can take a few minutes.')) return;
+        run(this, function () {
+          $('#st-imp-out', main).textContent = 'Importing… please keep this page open.';
+          return call('importLegacyHistory', {}).then(function (r) {
+            $('#st-imp-out', main).textContent = 'Imported ' + r.imported + ' sample(s) and ' + r.results + ' result value(s). Already present: ' + r.existing + '. Still to import: ' + r.remaining + '.' +
+              (r.remaining ? '\nPress "Import past samples" again to continue.' : '') +
+              (r.problems.length ? '\nRows not imported (' + r.problems.length + '):\n' + r.problems.slice(0, 20).join('\n') : '');
+            return refreshInit();
+          });
+        });
+      });
       var example = function () {
         var t = form.elements['Sample Code Template'].value;
         var digits = parseInt(form.elements['Sequence Digits'].value, 10) || 1;

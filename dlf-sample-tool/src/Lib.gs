@@ -106,6 +106,10 @@ var Lib = (function () {
       var nextFirst = m === 12 ? (y + 1) + '-01-01' : y + '-' + pad(m + 1, 2) + '-01';
       return { kind: kind, from: first, to: addDays(nextFirst, -1), label: monthLabel(first) };
     }
+    if (kind === 'yearly') {
+      var yr = dateStr.slice(0, 4);
+      return { kind: kind, from: yr + '-01-01', to: yr + '-12-31', label: 'Year ' + yr };
+    }
     throw new Error('Unknown period type: ' + kind);
   }
 
@@ -388,7 +392,7 @@ var Lib = (function () {
     if (span <= 366) {
       for (var i = 0; i <= span; i++) {
         var d = addDays(from, i);
-        daily.push({ date: d, byType: zeroTypes(), received: 0, rejected: 0, reported: 0 });
+        daily.push({ date: d, byType: zeroTypes(), received: 0, rejected: 0, reported: 0, pass: 0, fail: 0 });
       }
       var idx = {};
       daily.forEach(function (r, k) { idx[r.date] = k; });
@@ -397,9 +401,25 @@ var Lib = (function () {
         r.received++;
         if (s.status === 'Rejected') r.rejected++;
         else r.byType[s.typeCode] = (r.byType[s.typeCode] || 0) + 1;
+        if (s.status === 'Reported' && s.finalResult === 'Pass') r.pass++;
+        if (s.status === 'Reported' && s.finalResult === 'Fail') r.fail++;
       });
       reported.forEach(function (s) { daily[idx[s.reportingDate]].reported++; });
     }
+
+    // Month-by-month roll-up of the daily rows (used for long periods such as a year).
+    var monthly = [];
+    var midx = {};
+    daily.forEach(function (r) {
+      var key = r.date.slice(0, 7);
+      if (midx[key] === undefined) {
+        midx[key] = monthly.length;
+        monthly.push({ month: key, label: monthLabel(key + '-01'), byType: zeroTypes(), received: 0, rejected: 0, reported: 0, pass: 0, fail: 0 });
+      }
+      var m = monthly[midx[key]];
+      ['received', 'rejected', 'reported', 'pass', 'fail'].forEach(function (k) { m[k] += r[k]; });
+      Object.keys(r.byType).forEach(function (t) { m.byType[t] = (m.byType[t] || 0) + r.byType[t]; });
+    });
 
     // Overdue right now (independent of the period).
     var overdue = samples.filter(function (s) {
@@ -416,6 +436,7 @@ var Lib = (function () {
       failed: failed,
       tat: tat,
       daily: daily,
+      monthly: monthly,
       overdue: overdue
     };
   }

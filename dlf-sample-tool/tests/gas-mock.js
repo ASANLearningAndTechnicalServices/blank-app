@@ -43,6 +43,7 @@ class MockRange {
     });
     return this;
   }
+  getDisplayValues() { return this.getValues().map((r) => r.map((v) => (v === null || v === undefined ? '' : String(v)))); }
   setNumberFormats() { return this; }
   setFontWeight() { return this; }
   setBackground() { return this; }

@@ -284,3 +284,64 @@ test('legacy location import picks the latest name per code', () => {
   const init = env.ok(env.admin, 'init');
   assert.equal(init.lists.locations.length, 2, 'masters cache refreshed after import');
 });
+
+test('history import from the old sheet: formats, statuses, batches, re-runs', () => {
+  const env = fresh();
+  const legacy = env.addSpreadsheet('OLD');
+  legacy.insertSheet('Location List').data = [['Location', 'Code'], ['Co One (North Club)-A', 'A'], ['Co Two (South Club)-B', 'B']];
+  const head = ['  Timestamp', ' Email address', ' Location', ' Concerned Person Name', ' Mobile No', ' Sample Type', ' Sample Details', ' Sample Quantity', ' Batch No.', ' Mfg. Date', ' Exp. Date', ' Sample Packaging', ' Sample Collected By', 'Sample Code', 'Report Submission', 'Total Plate Count', 'Coliform Count', 'E.coli', 'Yeast & Mould Count', 'Pass/Fail', 'Reporting Date', 'Booking Date', 'Tat', 'Remarks', 'Month Year'];
+  const row = (ts, loc, type, code, tpc, coli, ecoli, ym, pf, rep, remarks, extra) => Object.assign(
+    [ts, 'x@example.com', loc, 'Chef', '9,876,543,210', type, 'Item ' + code, '200 ml', '', '', '', 'Bag', 'Collector', code, '', tpc, coli, ecoli, ym, pf, rep, '', '', remarks || '', ''], extra || {});
+  legacy.insertSheet('Booking Data').data = [['Go Back'], head,
+    row('02/08/2023 13:21:18', 'Co One (North Club)-A', 'Food', 'LOC-A/2382/Food/1', '2.9X10^3', '<10', 'Absent', '< 10', 'Pass', '10/08/2023'),
+    row('02/08/2023 13:22:18', 'Co One (North Club)-A', 'Food', 'LOC-A/2382/Food/2', '1.7 x 10 3', '210', 'absent', '5.5*10^2', 'Fail', '12/08/2023'),
+    row('02/08/2023 13:23:18', 'Co Two (South Club)-B', 'Water', 'LOC-B/2382/Water/3', '', 'Present', 'Absent', '', 'Fail', '21/08/2023'),
+    row('03/08/2023 09:00:00', 'Co Two (South Club)-B', 'Swab', 'LOC-B/2383/Swab/4', '', '<1', 'Absent', '', 'Pass', '05/08/2023', 'Rejected'),
+    row('12/11/2026 23:00:00', 'Co Two (South Club)-B', 'Air Swab', 'LOC-B/261112/Air Swab/5', '', '', '', '', '', ''),
+    row('12/11/2026 23:01:00', 'Co One (North Club)-A', 'Food', 'LOC-A/261112/Food/6', '3.9X40^4', '<10', 'Absent', '<10', 'pass', '13/11/2026'),
+    row('12/11/2026 23:02:00', 'Unknown Place-Z', 'Food', 'LOC-Z/261112/Food/7', '', '', '', '', '', ''),
+    row('12/11/2026 23:03:00', 'Co One (North Club)-A', 'Milk', 'LOC-A/261112/Milk/8', '', '', '', '', '', '')
+  ];
+  env.ok(env.admin, 'settingsSave', { values: { 'Legacy Spreadsheet ID': 'OLD' } });
+  let r = env.ok(env.admin, 'importLegacyHistory', { maxRows: 4 });
+  assert.equal(r.imported, 4);
+  assert.equal(r.remaining, 2);
+  assert.equal(r.problems.length, 2);
+  assert.match(r.problems.join('\n'), /LOC-Z.*unknown location/);
+  assert.match(r.problems.join('\n'), /unknown sample type "Milk"/);
+  r = env.ok(env.admin, 'importLegacyHistory', { maxRows: 4 });
+  assert.equal(r.imported, 2);
+  assert.equal(r.existing, 4);
+  assert.equal(r.remaining, 0);
+  assert.equal(env.ok(env.admin, 'importLegacyHistory', {}).imported, 0, 're-run adds nothing');
+
+  const get = (code) => env.ok(env.admin, 'getSample', { code });
+  let s = get('LOC-A/2382/Food/1');
+  assert.equal(s.sample.status, 'Reported');
+  assert.equal(s.sample.finalResult, 'Pass');
+  assert.equal(s.sample.bookingDate, '2023-08-02');
+  assert.equal(s.sample.reportingDate, '2023-08-10');
+  assert.equal(s.sample.dueDate, '2023-08-07');
+  assert.equal(s.sample.mobile, '9876543210');
+  assert.equal(s.sample.bookingId, 'OLD-230802-A');
+  assert.deepEqual(s.results.map((x) => x.display), ['2.9 × 10³', '<10', 'Absent', '<10']);
+  assert.equal(s.results[0].num, '2900');
+  s = get('LOC-A/2382/Food/2');
+  assert.deepEqual(s.results.map((x) => x.display), ['1.7 × 10³', '210', 'Absent', '5.5 × 10²']);
+  assert.equal(get('LOC-B/2383/Swab/4').sample.status, 'Rejected');
+  assert.equal(get('LOC-B/261112/Air Swab/5').sample.status, 'Booked');
+  s = get('LOC-A/261112/Food/6');
+  assert.equal(s.sample.finalResult, 'Pass', 'lower-case "pass" normalised');
+  assert.equal(s.results[0].display, '3.9X40^4', 'unreadable value kept exactly as typed');
+
+  const y = env.ok(env.admin, 'summary', { kind: 'yearly', date: '2023-05-05' });
+  assert.deepEqual([y.totals.received, y.totals.rejected, y.totals.pass, y.totals.fail], [4, 1, 1, 2]);
+  assert.equal(y.monthly.length, 12);
+  assert.equal(y.monthly[7].fail, 2);
+  assert.equal(y.failed.find((f) => f.code === 'LOC-B/2382/Water/3').resultText, 'Coliform Count: Present; E. coli: Absent');
+
+  // an imported pending sample can be finished in the new tool
+  env.ok(env.admin, 'masterSave', { master: 'staff', record: { Name: 'C1', Active: 'Yes' }, isNew: true });
+  const saved = env.ok(env.admin, 'saveResults', { items: [{ code: 'LOC-B/261112/Air Swab/5', values: { TPC: { v: '12' } } }] });
+  assert.equal(saved.saved.length, 1);
+});

@@ -38,7 +38,7 @@ var SHEETS = {
       'Category', 'Sample Details', 'Quantity', 'Unit', 'Packaging', 'Batch No', 'Mfg Date', 'Exp Date', 'Concerned Person', 'Mobile',
       'Collected By', 'Booking Remarks', 'Due Date', 'Status', 'Auto Result', 'Final Result', 'Override Reason', 'Result Remarks',
       'Results By', 'Results At', 'Reviewed By', 'Reviewed At', 'Reporting Date', 'Review Note', 'Reject Reason',
-      'Created By', 'Created At', 'Updated By', 'Updated At'],
+      'Created By', 'Created At', 'Updated By', 'Updated At', 'Result Summary'],
     dates: {
       'Booking Date': 'date', 'Mfg Date': 'date', 'Exp Date': 'date', 'Due Date': 'date', 'Reporting Date': 'date',
       'Results At': 'datetime', 'Reviewed At': 'datetime', 'Created At': 'datetime', 'Updated At': 'datetime'
@@ -63,7 +63,8 @@ var SAMPLE_FIELDS = [
   ['status', 'Status'], ['autoResult', 'Auto Result'], ['finalResult', 'Final Result'], ['overrideReason', 'Override Reason'],
   ['resultRemarks', 'Result Remarks'], ['resultsBy', 'Results By'], ['resultsAt', 'Results At'], ['reviewedBy', 'Reviewed By'],
   ['reviewedAt', 'Reviewed At'], ['reportingDate', 'Reporting Date'], ['reviewNote', 'Review Note'], ['rejectReason', 'Reject Reason'],
-  ['createdBy', 'Created By'], ['createdAt', 'Created At'], ['updatedBy', 'Updated By'], ['updatedAt', 'Updated At']
+  ['createdBy', 'Created By'], ['createdAt', 'Created At'], ['updatedBy', 'Updated By'], ['updatedAt', 'Updated At'],
+  ['resultSummary', 'Result Summary']
 ];
 
 // --------------------------------------------------------------------------------------
@@ -246,7 +247,8 @@ var ACTIONS = {
   userResetPassword: { roles: ['Admin'], fn: actUserResetPassword_ },
   settingsGet: { roles: ['Admin'], fn: actSettingsGet_ },
   settingsSave: { roles: ['Admin'], fn: actSettingsSave_ },
-  importLegacyLocations: { roles: ['Admin'], fn: actImportLegacyLocations_ }
+  importLegacyLocations: { roles: ['Admin'], fn: actImportLegacyLocations_ },
+  importLegacyHistory: { roles: ['Admin'], fn: actImportLegacyHistory_ }
 };
 
 // ======================================================================================
@@ -257,6 +259,7 @@ function onOpen() {
     .addItem('Setup / repair tabs', 'setup')
     .addItem('Reset a user password', 'menuResetPassword')
     .addItem('Import locations from old sheet', 'menuImportLegacy')
+    .addItem('Import past samples from old sheet', 'menuImportHistory')
     .addItem('Refresh app after editing tabs by hand', 'menuRefresh')
     .addToUi();
 }
@@ -319,6 +322,27 @@ function menuResetPassword() {
 function menuRefresh() {
   bumpMasters_();
   notify_('Done. The app will use the current master tabs from now on.');
+}
+
+function menuImportHistory() {
+  var ui = SpreadsheetApp.getUi();
+  var id = setting_('Legacy Spreadsheet ID');
+  if (!id) {
+    var r = ui.prompt('Import past samples', 'Spreadsheet ID of the old "Booking DLF" sheet:', ui.ButtonSet.OK_CANCEL);
+    if (r.getSelectedButton() !== ui.Button.OK) return;
+    id = r.getResponseText().trim();
+  }
+  resetRequestCache_();
+  var res = withLock_(function () { return importLegacyHistory_(id, 'menu'); });
+  ui.alert(historyMessage_(res));
+}
+
+function historyMessage_(res) {
+  var lines = ['Imported ' + res.imported + ' sample(s) and ' + res.results + ' result value(s) in this run.',
+    'Already present (skipped): ' + res.existing + '.', 'Still to import: ' + res.remaining + '.'];
+  if (res.remaining) lines.push('Run the import again to continue.');
+  if (res.problems.length) lines.push('', 'Rows not imported (' + res.problems.length + '):', res.problems.slice(0, 15).join('\n') + (res.problems.length > 15 ? '\n…' : ''));
+  return lines.join('\n');
 }
 
 function menuImportLegacy() {
@@ -1264,6 +1288,7 @@ function actSaveResults_(p, user) {
       });
       var wasEntered = s.status === STATUS.ENTERED;
       s.autoResult = ev.auto;
+      s.resultSummary = ev.params.map(function (pr) { return pr.paramName + ': ' + pr.display; }).join('; ');
       s.resultRemarks = remarks;
       s.resultsBy = user.username;
       s.resultsAt = nowStr;
@@ -1406,10 +1431,10 @@ function actSummary_(p) {
   var types = m.sampleTypes.filter(active_).map(function (t) { return { code: t.Code, name: t.Name }; });
   var locations = m.locations.filter(active_).map(function (l) { return { code: l.Code, name: l['Location Name'] }; });
   var s = Lib.summarize(allSamples_(), { from: range.from, to: range.to, today: today_(), types: types, locations: locations });
-  var res = resultsByCode_();
   var brief = function (x) {
     var o = publicSample_(x);
-    o.resultText = (res[x.code] || []).map(function (r) { return r.Parameter + ': ' + r.Display; }).join('; ');
+    o.resultText = x.resultSummary ||
+      (resultsByCode_()[x.code] || []).map(function (r) { return r.Parameter + ': ' + r.Display; }).join('; ');
     return o;
   };
   s.failed = s.failed.map(brief);
@@ -1705,4 +1730,151 @@ function actImportLegacyLocations_(p, user) {
   var res = withLock_(function () { return importLegacyLocations_(id); });
   audit_(user.username, 'Imported locations', '', res.added.join('; '));
   return res;
+}
+
+// ------------------------------------------------------------------ legacy history
+var LEGACY_PARAMS = [
+  { header: 'total plate count', code: 'TPC' },
+  { header: 'coliform count', code: 'COLI' },
+  { header: 'e.coli', code: 'ECOLI' },
+  { header: 'yeast & mould count', code: 'YM' }
+];
+
+/** "13/11/2026" or "13/11/2026 23:59:55" → "2026-11-13"; '' if not a valid date. */
+function legacyDate_(v) {
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(v || '').trim());
+  if (!m) return '';
+  var iso = m[3] + '-' + Lib.pad(+m[2], 2) + '-' + Lib.pad(+m[1], 2);
+  return Lib.isIsoDate(iso) ? iso : '';
+}
+
+/**
+ * Turns an old free-text result into a structured one.
+ * "Absent" → text · "<10" → q '<' v 10 · "2.9X10^3", "2.9 x 10^3", "2.9*10^3", "2.9 x 103" → v 2.9 e 3.
+ * Anything else (typos such as "3.9X40^4") is kept exactly as typed, as text.
+ */
+function parseLegacyValue_(raw) {
+  var t = String(raw || '').trim();
+  if (!t) return null;
+  if (/^(absent|present)$/i.test(t)) {
+    var word = t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
+    return { q: '', v: '', e: '', text: word, display: word, num: '' };
+  }
+  var m = /^([<>])?\s*(\d+(?:\.\d+)?)$/.exec(t);
+  if (m) return { q: m[1] || '=', v: m[2], e: '0', text: '', display: Lib.formatNumeric(m[1] || '=', Number(m[2]), 0), num: String(Number(m[2])) };
+  m = /^([<>])?\s*(\d+(?:\.\d+)?)\s*[xX*×]\s*10\s*\^?\s*(\d{1,2})$/.exec(t);
+  if (m) {
+    var v = Number(m[2]), e = Number(m[3]);
+    return { q: m[1] || '=', v: m[2], e: String(e), text: '', display: Lib.formatNumeric(m[1] || '=', v, e), num: String(Lib.roundSig(v * Math.pow(10, e), 10)) };
+  }
+  return { q: '', v: '', e: '', text: t, display: t, num: '', unparsed: true };
+}
+
+/**
+ * Copies past samples and their results from the old "Booking Data" tab into Samples/Results.
+ * Old sample codes are kept. Safe to run repeatedly: samples whose code already exists are
+ * skipped, so a later run picks up only new rows. Each run imports at most `maxRows` samples.
+ */
+function importLegacyHistory_(spreadsheetId, by, maxRows) {
+  if (!spreadsheetId) throw new Error('Enter the spreadsheet ID of the old sheet (or set "Legacy Spreadsheet ID" in Settings).');
+  maxRows = maxRows || 4000;
+  var legacy = SpreadsheetApp.openById(spreadsheetId);
+  var sh = legacy.getSheetByName('Booking Data');
+  if (!sh) throw new Error('The old sheet has no "Booking Data" tab.');
+  importLegacyLocations_(spreadsheetId); // make sure every location code exists
+
+  var lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
+  if (lastRow < 3) return { imported: 0, results: 0, existing: 0, remaining: 0, problems: [] };
+  var head = sh.getRange(2, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  var col = function (name) {
+    var i = head.indexOf(name);
+    if (i < 0) throw new Error('Old sheet: column "' + name + '" not found in row 2 of Booking Data.');
+    return i;
+  };
+  var C = {
+    ts: col('timestamp'), email: col('email address'), loc: col('location'), person: col('concerned person name'), mobile: col('mobile no'),
+    type: col('sample type'), details: col('sample details'), qty: col('sample quantity'), batch: col('batch no.'), mfg: col('mfg. date'),
+    exp: col('exp. date'), pack: col('sample packaging'), by: col('sample collected by'), code: col('sample code'), pf: col('pass/fail'),
+    rep: col('reporting date'), tat: col('tat'), remarks: col('remarks')
+  };
+  LEGACY_PARAMS.forEach(function (p) { p.i = col(p.header); });
+  var data = sh.getRange(3, 1, lastRow - 2, lastCol).getDisplayValues();
+
+  var nameToCode = {};
+  var list = legacy.getSheetByName('Location List');
+  list.getRange(2, 1, Math.max(list.getLastRow() - 1, 1), 2).getDisplayValues().forEach(function (r) {
+    if (r[0] && r[1]) nameToCode[String(r[0]).trim()] = String(r[1]).trim().toUpperCase();
+  });
+  bumpMasters_();
+  var m = getMasters_();
+  var typeByName = {};
+  m.sampleTypes.forEach(function (t) { typeByName[String(t.Name).trim().toLowerCase()] = t; });
+  var paramName = {};
+  m.parameters.forEach(function (p) { paramName[p.Code] = p.Name; });
+
+  REQ_.samples = null;
+  var existing = {};
+  allSamples_().forEach(function (x) { existing[x.code] = true; });
+
+  var nowStr = now_();
+  var samples = [], results = [], problems = [], skipped = 0, remaining = 0;
+  data.forEach(function (r, i) {
+    var code = String(r[C.code] || '').trim();
+    if (!code || !String(r[C.ts] || '').trim()) return;
+    if (existing[code]) { skipped++; return; }
+    var rowNo = i + 3;
+    var bookingDate = legacyDate_(r[C.ts]);
+    var locCode = nameToCode[String(r[C.loc]).trim()];
+    var loc = locCode && findBy_(m.locations, 'Code', locCode);
+    var type = typeByName[String(r[C.type]).trim().toLowerCase()];
+    if (!bookingDate || !loc || !type) {
+      problems.push('Row ' + rowNo + ' (' + code + '): ' + (!bookingDate ? 'bad timestamp ' : '') + (!loc ? 'unknown location ' : '') + (!type ? 'unknown sample type "' + r[C.type] + '"' : ''));
+      return;
+    }
+    if (samples.length >= maxRows) { remaining++; return; }
+    existing[code] = true;
+    var pf = String(r[C.pf] || '').trim().toLowerCase();
+    var finalResult = pf === 'pass' ? 'Pass' : pf === 'fail' ? 'Fail' : '';
+    var rejected = String(r[C.remarks] || '').trim().toLowerCase() === 'rejected';
+    var parsed = [];
+    LEGACY_PARAMS.forEach(function (p) {
+      var v = parseLegacyValue_(r[p.i]);
+      if (v) { v.code = p.code; parsed.push(v); }
+    });
+    var status = rejected ? STATUS.REJECTED : finalResult ? STATUS.REPORTED : parsed.length ? STATUS.ENTERED : STATUS.BOOKED;
+    var reportingDate = finalResult && !rejected ? legacyDate_(r[C.rep]) : '';
+    var mfg = legacyDate_(r[C.mfg]), exp = legacyDate_(r[C.exp]);
+    var extra = [String(r[C.mfg] || '').trim() && !mfg ? 'Mfg: ' + r[C.mfg] : '', String(r[C.exp] || '').trim() && !exp ? 'Exp: ' + r[C.exp] : ''].filter(String);
+    var summary = parsed.map(function (v) { return (paramName[v.code] || v.code) + ': ' + v.display; }).join('; ');
+    samples.push(toRow_({
+      code: code, bookingId: 'OLD-' + bookingDate.slice(2).replace(/-/g, '') + '-' + loc.Code, bookingDate: bookingDate,
+      locationCode: loc.Code, locationName: loc['Location Name'], company: loc.Company || '', typeCode: type.Code, typeName: type.Name,
+      category: '', details: String(r[C.details] || '').trim(), quantity: String(r[C.qty] || '').trim(), unit: '',
+      packaging: String(r[C.pack] || '').trim(), batchNo: String(r[C.batch] || '').trim(), mfgDate: mfg, expDate: exp,
+      concernedPerson: String(r[C.person] || '').trim(), mobile: String(r[C.mobile] || '').replace(/\D/g, ''),
+      collectedBy: String(r[C.by] || '').trim(), bookingRemarks: ['Imported from old sheet (row ' + rowNo + ')'].concat(extra).join(' · '),
+      dueDate: legacyDate_(r[C.tat]) || Lib.addDays(bookingDate, 5), status: status, autoResult: '',
+      finalResult: rejected ? '' : finalResult, resultsBy: parsed.length ? 'old sheet' : '', reviewedBy: finalResult && !rejected ? 'old sheet' : '',
+      reportingDate: reportingDate, rejectReason: rejected ? 'Rejected in old sheet' : '',
+      createdBy: String(r[C.email] || '').trim(), createdAt: nowStr, updatedBy: by || '', updatedAt: nowStr, resultSummary: summary
+    }));
+    parsed.forEach(function (v) {
+      results.push({
+        'Sample Code': code, 'Parameter Code': v.code, Parameter: paramName[v.code] || v.code, Qualifier: v.q, Value: v.v, Exponent: v.e,
+        'Text Result': v.text, Display: v.display, 'Numeric Value': v.num, Unit: '', Limit: '', Result: '',
+        'Entered By': 'old sheet', 'Entered At': nowStr
+      });
+    });
+  });
+  appendRows_('Samples', samples);
+  appendRows_('Results', results);
+  REQ_.samples = null;
+  REQ_.results = null;
+  audit_(by, 'Imported history', '', samples.length + ' sample(s), ' + results.length + ' result value(s); ' + remaining + ' remaining; ' + problems.length + ' problem row(s)');
+  return { imported: samples.length, results: results.length, existing: skipped, remaining: remaining, problems: problems };
+}
+
+function actImportLegacyHistory_(p, user) {
+  var id = String(p.spreadsheetId || setting_('Legacy Spreadsheet ID') || '').trim();
+  return withLock_(function () { return importLegacyHistory_(id, user.username, p.maxRows); });
 }
