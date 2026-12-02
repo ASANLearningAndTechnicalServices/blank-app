@@ -171,6 +171,41 @@ async function shot(page, name) {
     await page.waitForSelector('#main td:has-text("≤ 100000 cfu/g")');
     step('masters: limit validated and saved');
 
+    // ---- Masters: add a new location and a new sample type, then book with them
+    await page.click('.tabs button[data-m=locations]');
+    await page.waitForSelector('h2:has-text("Locations")');
+    await page.click('#ms-add');
+    await page.waitForSelector('#me-form');
+    await page.fill('#me-form [name="Code"]', 'e');
+    await page.fill('#me-form [name="Location Name"]', 'New Club Five');
+    await page.fill('#me-form [name="Contact Person"]', 'Chef Five');
+    await page.click('#me-save');
+    await page.waitForSelector('#main td:has-text("New Club Five")');
+    await page.click('.tabs button[data-m=sampleTypes]');
+    await page.waitForSelector('h2:has-text("Sample Types")');
+    await page.click('#ms-add');
+    await page.waitForSelector('#me-form');
+    await page.fill('#me-form [name="Code"]', 'IC');
+    await page.fill('#me-form [name="Name"]', 'Ice');
+    await page.fill('#me-form [name="TAT Days"]', '3');
+    await page.selectOption('#me-form [name="Default Packaging"]', 'Plastic Container');
+    await shot(page, '13-add-sample-type');
+    await page.click('#me-save');
+    await page.waitForSelector('#main td:has-text("Ice")');
+    await page.click('#nav button[data-view=booking]');
+    await page.selectOption('[data-h=locationCode]', 'E');
+    assert.equal(await page.inputValue('[data-h=concernedPerson]'), 'Chef Five');
+    await page.selectOption('[data-h=collectedBy]', 'Collector Two');
+    await page.selectOption('.line-card[data-i="0"] [data-f=typeCode]', 'IC');
+    assert.equal(await page.inputValue('.line-card[data-i="0"] [data-f=packaging]'), 'Plastic Container');
+    await page.fill('.line-card[data-i="0"] [data-f=details]', 'Bar ice machine');
+    await page.fill('.line-card[data-i="0"] [data-f=quantity]', '250');
+    await page.selectOption('.line-card[data-i="0"] [data-f=unit]', 'ml');
+    await page.click('#bk-save');
+    await page.waitForSelector('text=Booking saved');
+    assert.match((await page.locator('#main .report td.mono').allTextContents())[0], /^DLF\/E\/\d{6}\/IC\/\d{5}$/);
+    step('new location + sample type added in Masters and used in a booking');
+
     // ---- Users: add user → temp password
     await page.click('#nav button[data-view=users]');
     await page.click('#us-add');

@@ -345,3 +345,50 @@ test('history import from the old sheet: formats, statuses, batches, re-runs', (
   const saved = env.ok(env.admin, 'saveResults', { items: [{ code: 'LOC-B/261112/Air Swab/5', values: { TPC: { v: '12' } } }] });
   assert.equal(saved.saved.length, 1);
 });
+
+test('admin adds a new location and sample type → they appear in dropdowns and work end to end', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  const save = (master, record, isNew = true) => env.ok(env.admin, 'masterSave', { master, record, isNew });
+  // Non-admins cannot add masters.
+  assert.match(env.api(users.booker, 'masterSave', { master: 'locations', record: { Code: 'Z' }, isNew: true }).error, /role does not allow/);
+
+  // Bad input is refused with a clear message.
+  assert.match(env.api(env.admin, 'masterSave', { master: 'locations', record: { Code: 'E/1', 'Location Name': 'Bad', Active: 'Yes' }, isNew: true }).error, /Code/);
+  assert.match(env.api(env.admin, 'masterSave', { master: 'locations', record: { Code: 'A', 'Location Name': 'Dup', Active: 'Yes' }, isNew: true }).error, /already exists/);
+
+  save('locations', { Code: 'E', 'Location Name': 'New Club Five', Company: 'New Co', 'Contact Person': 'Chef Five', Active: 'Yes' });
+  save('sampleTypes', { Code: 'IC', Name: 'Ice', 'TAT Days': '3', 'Default Packaging': 'Plastic Container', 'Default Unit': 'ml', 'Default Quantity': '250', 'Batch Details': 'No', Active: 'Yes' });
+  save('categories', { 'Sample Type': 'IC', Category: 'Ice Cubes', Active: 'Yes' });
+  save('specs', { 'Sample Type': 'IC', Parameter: 'TPC', 'Result Type': 'Numeric', Unit: 'cfu/ml', 'Limit Type': 'Max', Max: '100', Mandatory: 'Yes', Active: 'Yes' });
+
+  // Booking user sees them immediately, without any refresh step.
+  const init = env.ok(users.booker, 'init');
+  assert.ok(init.lists.locations.some((l) => l.code === 'E' && l.name === 'New Club Five' && l.contactPerson === 'Chef Five'));
+  assert.ok(init.lists.sampleTypes.some((t) => t.code === 'IC' && t.name === 'Ice' && t.tat === 3 && t.defaultPackaging === 'Plastic Container'));
+  assert.deepEqual(init.lists.categories.IC, ['Ice Cubes']);
+  assert.deepEqual(init.specsByType.IC.map((s) => s.paramCode), ['TPC']);
+
+  // Book, enter a result, judged against the new limit.
+  const { codes } = env.ok(users.booker, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'E', concernedPerson: 'Chef Five', mobile: '', collectedBy: 'Collector One',
+    lines: [{ typeCode: 'IC', category: 'Ice Cubes', details: 'Bar ice machine', quantity: '250', unit: 'ml', packaging: 'Plastic Container' }] });
+  assert.match(codes[0], /^DLF\/E\/261113\/IC\/00001$/);
+  const pr = env.ok(users.analyst, 'pendingResults', { typeCode: 'IC' });
+  assert.equal(pr.rows.length, 1);
+  const sr = env.ok(users.analyst, 'saveResults', { items: [{ code: codes[0], values: { TPC: { q: '=', v: '5', e: '2' } } }] });
+  assert.equal(sr.saved[0].auto, 'Fail');
+
+  // Switching them off hides them from new bookings but keeps history and summaries.
+  save('locations', { Code: 'E', 'Location Name': 'New Club Five', Company: 'New Co', Active: 'No' }, false);
+  save('sampleTypes', { Code: 'IC', Name: 'Ice', 'TAT Days': '3', Active: 'No' }, false);
+  const after = env.ok(users.booker, 'init');
+  assert.ok(!after.lists.locations.some((l) => l.code === 'E'));
+  assert.ok(!after.lists.sampleTypes.some((t) => t.code === 'IC'));
+  assert.ok(after.lists.allLocations.some((l) => l.code === 'E'), 'still available as a filter');
+  assert.match(env.api(users.booker, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'E', concernedPerson: 'x', collectedBy: 'Collector One',
+    lines: [{ typeCode: 'WT', category: 'Tap Water', details: 'x', quantity: '1', unit: 'ml', packaging: 'Plastic Container' }] }).error, /location/i);
+  const sum = env.ok(users.viewer, 'summary', { kind: 'daily', date: '2026-11-13' });
+  const row = sum.locations.find((l) => l.code === 'E');
+  assert.ok(row && row.total === 1, 'inactive location still in the summary');
+  assert.equal(env.ok(users.viewer, 'getSample', { code: codes[0] }).sample.locationCode, 'E');
+});
