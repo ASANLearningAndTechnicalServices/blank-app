@@ -14,7 +14,8 @@ async function shot(page, name) {
   if (shots) await page.screenshot({ path: path.join(shots, name + '.png'), fullPage: true }); }
 
 (async () => {
-  const { server } = await start(0);
+  const { server, delays, calls } = await start(0);
+  const callsSince = (n) => calls.slice(n);
   const url = 'http://localhost:' + server.address().port + '/';
   const browser = await chromium.launch();
   const errors = [];
@@ -39,6 +40,18 @@ async function shot(page, name) {
     assert.equal(await page.locator('#nav button').count(), 9);
     await shot(page, '01-dashboard');
     step('login + dashboard');
+
+    // ---- A slow dashboard must not pull you back after you moved on
+    delays.dashboard = 1500;
+    await page.click('#nav button[data-view=dashboard]');
+    await page.click('#nav button[data-view=booking]');
+    await page.waitForSelector('#bk-form');
+    await page.waitForTimeout(2000); // dashboard reply arrives meanwhile
+    assert.equal(await page.locator('#bk-form').count(), 1, 'still on New Booking');
+    assert.equal(await page.locator('#main .card .v').count(), 0, 'dashboard did not replace the page');
+    assert.equal(await page.getAttribute('#nav button.active', 'data-view'), 'booking');
+    delays.dashboard = 0;
+    step('late dashboard reply is ignored after switching screens');
 
     // ---- New booking: two samples, category required for water
     await page.click('#nav button[data-view=booking]');
@@ -68,7 +81,11 @@ async function shot(page, name) {
     step('booking created: ' + codes.join(', '));
 
     // ---- Results entry for the new water sample
+    let mark0 = calls.length;
     await page.click('#nav button[data-view=results]');
+    await page.waitForSelector('#rs-out:has-text("Pick a sample type")');
+    await page.waitForTimeout(300);
+    assert.deepEqual(callsSince(mark0), [], 'opening Results Entry loads nothing');
     await page.click('#rs-tabs button[data-t=WT]');
     const row = page.locator(`#rs-out tr[data-code="${codes[0]}"]`);
     await row.waitFor();
@@ -100,6 +117,11 @@ async function shot(page, name) {
 
     // ---- Review
     await page.click('#nav button[data-view=review]');
+    await page.waitForSelector('#rv-out:has-text("Show samples awaiting review")');
+    let mark = calls.length;
+    await page.waitForTimeout(300);
+    assert.ok(!callsSince(mark).includes('pendingReview'), 'review list is not loaded until asked');
+    await page.click('#rv-go');
     const rv = page.locator(`#rv-out tr[data-code="${codes[1]}"]`);
     await rv.waitFor();
     await shot(page, '05-review');
@@ -116,7 +138,12 @@ async function shot(page, name) {
     step('review: approved both');
 
     // ---- Samples register + detail modal
+    mark = calls.length;
     await page.click('#nav button[data-view=samples]');
+    await page.waitForSelector('#sm-out:has-text("press Search")');
+    await page.waitForTimeout(300);
+    assert.deepEqual(callsSince(mark), [], 'opening Samples runs no search');
+    await page.click('#sm-go');
     const srow = page.locator(`#sm-out tr[data-code="${codes[1]}"]`);
     await srow.waitFor();
     assert.match(await srow.textContent(), /2\.9 × 10³/);
@@ -134,7 +161,11 @@ async function shot(page, name) {
     step('register, sample detail and test report');
 
     // ---- Summaries
+    mark = calls.length;
     await page.click('.tabs button[data-t=summary]');
+    await page.waitForSelector('#su-out:has-text("Show summary")');
+    assert.ok(!callsSince(mark).includes('summary'), 'summary is not run until asked');
+    await page.click('#su-go');
     await page.waitForSelector('#su-out h2');
     await page.selectOption('#su-kind', 'weekly');
     await page.click('#su-go');

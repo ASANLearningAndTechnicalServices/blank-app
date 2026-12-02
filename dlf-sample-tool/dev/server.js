@@ -66,8 +66,10 @@ function createDemo() {
   return app;
 }
 
+/** delays: { action: ms } slows chosen replies (tests use it to imitate a slow sheet); calls logs every action. */
 function start(port) {
   const app = createDemo();
+  const delays = {}, calls = [];
   const server = http.createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/rpc') {
       let body = '';
@@ -77,10 +79,13 @@ function start(port) {
         let payload;
         try {
           if (fn !== 'api') throw new Error('Only api() is callable');
+          calls.push(args[1]);
           payload = { result: app.ctx.api.apply(null, args) };
         } catch (e) { payload = { error: e.message }; }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(payload));
+        setTimeout(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(payload));
+        }, delays[args && args[1]] || 0);
       });
       return;
     }
@@ -93,7 +98,7 @@ function start(port) {
     res.writeHead(404);
     res.end();
   });
-  return new Promise((resolve) => server.listen(port, () => resolve({ server, app })));
+  return new Promise((resolve) => server.listen(port, () => resolve({ server, app, delays, calls })));
 }
 
 if (require.main === module) {

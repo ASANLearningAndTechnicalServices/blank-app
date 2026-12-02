@@ -323,6 +323,7 @@ function menuResetPassword() {
 
 function menuRefresh() {
   bumpMasters_();
+  ['DATA_VERSION', 'USERS_VERSION', 'SETTINGS_VERSION'].forEach(bump_);
   notify_('Done. The app will use the current master tabs from now on.');
 }
 
@@ -426,9 +427,59 @@ function seedMasters_() {
 var REQ_ = {};
 function resetRequestCache_() { REQ_ = {}; }
 
+/** All script properties, read once per request. */
+function props_() {
+  if (!REQ_.props) REQ_.props = PropertiesService.getScriptProperties().getProperties() || {};
+  return REQ_.props;
+}
+
+function version_(key) {
+  return props_()[key] || '0';
+}
+
+/** Cache keys include a version that is bumped whenever the underlying tab is written. */
+function bump_(key) {
+  var p = PropertiesService.getScriptProperties();
+  var v = String(Number(p.getProperty(key) || '0') + 1);
+  p.setProperty(key, v);
+  props_()[key] = v;
+}
+
+/** JSON value from the script cache, or computed and stored (if small enough). */
+function cached_(key, seconds, compute) {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  var value = compute();
+  var json = JSON.stringify(value);
+  if (json.length < 95000) cache.put(key, json, seconds);
+  return value;
+}
+
+var VERSIONED_TABS = { Samples: 'DATA_VERSION', Results: 'DATA_VERSION', Users: 'USERS_VERSION', Settings: 'SETTINGS_VERSION' };
+
+/** Called after every write to a tab: drops this request's copies and invalidates cached summaries. */
+function changed_(name) {
+  dropTableCache_(name);
+  if (name === 'Settings') REQ_.settings = null;
+  if (VERSIONED_TABS[name]) bump_(VERSIONED_TABS[name]);
+}
+
+function dropTableCache_(name) {
+  if (REQ_.info) delete REQ_.info[name];
+  if (name === 'Samples') { REQ_.samples = null; REQ_.sidx = null; REQ_.rowOf = null; }
+  if (name === 'Results') { REQ_.results = null; REQ_.resRows = null; }
+}
+
+/** Everything read from Samples/Results in this request is re-read (used when the write lock is taken). */
+function dropDataCache_() {
+  dropTableCache_('Samples');
+  dropTableCache_('Results');
+}
+
 function ss_() {
   if (REQ_.ss) return REQ_.ss;
-  var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  var id = props_().SPREADSHEET_ID;
   REQ_.ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
   if (!REQ_.ss) throw new Error('Spreadsheet not found. Run DLF Tool → Setup from the spreadsheet.');
   return REQ_.ss;
@@ -453,8 +504,14 @@ function isDate_(v) {
 function cellToValue_(v, type, tz) {
   if (v === null || v === undefined || v === '') return '';
   if (isDate_(v)) {
-    if (isNaN(v.getTime())) return '';
-    return Utilities.formatDate(v, tz, type === 'datetime' ? 'yyyy-MM-dd HH:mm' : 'yyyy-MM-dd');
+    var t = v.getTime();
+    if (isNaN(t)) return '';
+    // Utilities.formatDate is slow; the same dates repeat thousands of times, so remember each one.
+    var memo = REQ_.dates || (REQ_.dates = {});
+    var key = (type === 'datetime' ? 't' : 'd') + t + tz;
+    var out = memo[key];
+    if (out === undefined) out = memo[key] = Utilities.formatDate(v, tz, type === 'datetime' ? 'yyyy-MM-dd HH:mm' : 'yyyy-MM-dd');
+    return out;
   }
   var s = String(v).trim();
   if (/^'[=+\-@]/.test(s)) s = s.slice(1); // formula guard added on write
@@ -501,15 +558,86 @@ function readTable_(name) {
   var tz = tz_();
   out.headers = headers;
   for (var r = 1; r < values.length; r++) {
-    var row = values[r];
-    var blank = true;
-    for (var c = 0; c < row.length; c++) if (row[c] !== '' && row[c] !== null) { blank = false; break; }
-    if (blank) continue;
-    var obj = { _row: r + 1 };
-    for (var k = 0; k < headers.length; k++) {
-      if (headers[k]) obj[headers[k]] = cellToValue_(row[k], def.dates && def.dates[headers[k]], tz);
+    var obj = rowToObj_(headers, values[r], def, tz, r + 1);
+    if (obj) out.rows.push(obj);
+  }
+  return out;
+}
+
+/** One sheet row → object keyed by header, or null for a blank row. */
+function rowToObj_(headers, row, def, tz, rowNumber) {
+  var blank = true;
+  for (var c = 0; c < row.length; c++) if (row[c] !== '' && row[c] !== null) { blank = false; break; }
+  if (blank) return null;
+  var obj = { _row: rowNumber };
+  for (var k = 0; k < headers.length; k++) {
+    if (headers[k]) obj[headers[k]] = cellToValue_(row[k], def.dates && def.dates[headers[k]], tz);
+  }
+  return obj;
+}
+
+/** Sheet, headers and last row of a tab, looked up once per request. */
+function info_(name) {
+  REQ_.info = REQ_.info || {};
+  var i = REQ_.info[name];
+  if (!i) {
+    var sh = sheet_(name);
+    i = REQ_.info[name] = { sh: sh, headers: headers_(sh), lastRow: sh.getLastRow() };
+  }
+  return i;
+}
+
+/**
+ * Reads only the named columns (by header) of a tab, for all data rows (or firstRow..lastRow). Neighbouring columns are
+ * fetched together. Returns objects with _row; rows where every read column is empty are skipped.
+ */
+function readColumns_(name, wanted, firstRow, lastRow) {
+  var info = info_(name), def = SHEETS[name] || {}, tz = tz_();
+  var first = Math.max(2, firstRow || 2), last = Math.min(info.lastRow, lastRow || info.lastRow);
+  if (last < first) return [];
+  var idx = [];
+  wanted.forEach(function (h) { var i = info.headers.indexOf(h); if (i >= 0 && idx.indexOf(i) < 0) idx.push(i); });
+  idx.sort(function (a, b) { return a - b; });
+  var n = last - first + 1, objs = [], keep = [];
+  for (var r = 0; r < n; r++) { objs.push({ _row: first + r }); keep.push(false); }
+  var s = 0;
+  while (s < idx.length) {
+    var e = s;
+    while (e + 1 < idx.length && idx[e + 1] - idx[e] <= 3) e++;
+    var c0 = idx[s], c1 = idx[e];
+    var vals = info.sh.getRange(first, c0 + 1, n, c1 - c0 + 1).getValues();
+    for (var r2 = 0; r2 < n; r2++) {
+      var row = vals[r2], obj = objs[r2];
+      for (var k = s; k <= e; k++) {
+        var h = info.headers[idx[k]], v = row[idx[k] - c0];
+        if (v !== '' && v !== null) keep[r2] = true;
+        obj[h] = cellToValue_(v, def.dates && def.dates[h], tz);
+      }
     }
-    out.rows.push(obj);
+    s = e + 1;
+  }
+  return objs.filter(function (o, r) { return keep[r]; });
+}
+
+/** Full rows for the given sheet row numbers, read in as few blocks as practical. Returns { row: object }. */
+function readRows_(name, rowNumbers) {
+  var info = info_(name), def = SHEETS[name] || {}, tz = tz_();
+  var seen = {}, rows = [];
+  rowNumbers.forEach(function (r) { if (r >= 2 && r <= info.lastRow && !seen[r]) { seen[r] = true; rows.push(r); } });
+  rows.sort(function (a, b) { return a - b; });
+  var out = {}, width = info.headers.length, i = 0;
+  if (!width) return out;
+  // Each read has a fixed cost, so rows close together are fetched in one block (gap worth ~6,000 cells).
+  var gap = Math.max(25, Math.floor(6000 / width));
+  while (i < rows.length) {
+    var j = i;
+    while (j + 1 < rows.length && rows[j + 1] - rows[j] <= gap) j++;
+    var a = rows[i], vals = info.sh.getRange(a, 1, rows[j] - a + 1, width).getValues();
+    for (var k = i; k <= j; k++) {
+      var o = rowToObj_(info.headers, vals[rows[k] - a], def, tz, rows[k]);
+      if (o) out[rows[k]] = o;
+    }
+    i = j + 1;
   }
   return out;
 }
@@ -539,19 +667,27 @@ function appendRows_(name, objs) {
   var range = sh.getRange(sh.getLastRow() + 1, 1, objs.length, headers.length);
   range.setNumberFormats(a.formats);
   range.setValues(a.values);
+  changed_(name);
 }
 
-/** Rewrites full rows; each object must carry _row and every column value. */
+/** Rewrites full rows; each object must carry _row and every column value. Adjacent rows are written together. */
 function updateRows_(name, objs) {
   if (!objs.length) return;
   var sh = sheet_(name);
   var headers = headers_(sh);
-  objs.forEach(function (o) {
-    var a = rowArrays_(name, headers, [o]);
-    var range = sh.getRange(o._row, 1, 1, headers.length);
+  var sorted = objs.slice().sort(function (a, b) { return a._row - b._row; });
+  var i = 0;
+  while (i < sorted.length) {
+    var j = i;
+    while (j + 1 < sorted.length && sorted[j + 1]._row === sorted[j]._row + 1) j++;
+    var block = sorted.slice(i, j + 1);
+    var a = rowArrays_(name, headers, block);
+    var range = sh.getRange(block[0]._row, 1, block.length, headers.length);
     range.setNumberFormats(a.formats);
     range.setValues(a.values);
-  });
+    i = j + 1;
+  }
+  changed_(name);
 }
 
 /** Deletes the given sheet rows (row numbers), bottom-up in contiguous blocks. */
@@ -566,11 +702,13 @@ function deleteRows_(name, rowNumbers) {
     sh.deleteRows(start, end - start + 1);
     i++;
   }
+  changed_(name);
 }
 
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('The system is busy saving other work. Please try again in a moment.');
+  dropDataCache_(); // read the latest rows once we hold the lock
   try {
     var out = fn();
     SpreadsheetApp.flush();
@@ -583,11 +721,16 @@ function withLock_(fn) {
 // ---------------------------------------------------------------------------- settings
 function settingsMap_() {
   if (REQ_.settings) return REQ_.settings;
-  var map = {};
+  var key = 'settings:' + version_('SETTINGS_VERSION') + ':' + (props_().SPREADSHEET_ID || '');
+  var hit = CacheService.getScriptCache().get(key);
+  if (hit) { REQ_.settings = JSON.parse(hit); return REQ_.settings; }
+  var map = {}, fromSheet = false;
   SETTINGS.forEach(function (s) { map[s.key] = s.value; });
   try {
     readTableRaw_('Settings').forEach(function (r) { if (r[0]) map[String(r[0]).trim()] = String(r[1] === null ? '' : r[1]).trim(); });
+    fromSheet = true;
   } catch (e) { /* before setup */ }
+  if (fromSheet) CacheService.getScriptCache().put(key, JSON.stringify(map), 600);
   REQ_.settings = map;
   return map;
 }
@@ -645,8 +788,7 @@ function bySort_(labelField) {
 // ----------------------------------------------------------------------------- masters
 function getMasters_() {
   if (REQ_.masters) return REQ_.masters;
-  var props = PropertiesService.getScriptProperties();
-  var ver = props.getProperty('MASTERS_VERSION') || '0';
+  var ver = version_('MASTERS_VERSION');
   var cache = CacheService.getScriptCache();
   var cached = cache.get('masters:' + ver);
   if (cached) {
@@ -665,8 +807,7 @@ function getMasters_() {
 }
 
 function bumpMasters_() {
-  var props = PropertiesService.getScriptProperties();
-  props.setProperty('MASTERS_VERSION', String(Number(props.getProperty('MASTERS_VERSION') || '0') + 1));
+  bump_('MASTERS_VERSION');
   REQ_.masters = null;
 }
 
@@ -776,18 +917,25 @@ function requireSession_(token) {
   var cache = CacheService.getScriptCache();
   var username = cache.get('sess:' + token);
   if (!username) throw new Error('SESSION_EXPIRED');
-  var row = userRow_(username);
-  if (!row || !active_(row)) {
+  var user = sessionUsers_()[username];
+  if (!user || !user.active) {
     cache.remove('sess:' + token);
     throw new Error('SESSION_EXPIRED');
   }
   cache.put('sess:' + token, username, sessionSeconds_()); // sliding expiry
-  return {
-    username: String(row.Username).trim().toLowerCase(),
-    fullName: row['Full Name'] || row.Username,
-    roles: parseRoles_(row.Roles),
-    mustChange: yes_(row['Must Change Password'])
-  };
+  return { username: user.username, fullName: user.fullName, roles: user.roles, mustChange: user.mustChange };
+}
+
+/** Who may sign in, with roles — cached (no password data), refreshed whenever the Users tab is written. */
+function sessionUsers_() {
+  return cached_('users:' + version_('USERS_VERSION') + ':' + (props_().SPREADSHEET_ID || ''), 600, function () {
+    var map = {};
+    readTable_('Users').rows.forEach(function (row) {
+      var u = String(row.Username).trim().toLowerCase();
+      map[u] = { username: u, fullName: row['Full Name'] || row.Username, roles: parseRoles_(row.Roles), mustChange: yes_(row['Must Change Password']), active: active_(row) };
+    });
+    return map;
+  });
 }
 
 function createUser_(u, password) {
@@ -884,8 +1032,12 @@ function actInit_(p, user) {
 }
 
 function actDashboard_() {
-  var samples = allSamples_();
   var today = today_();
+  return cached_('dash:' + version_('DATA_VERSION') + ':' + today + ':' + (props_().SPREADSHEET_ID || ''), 300, function () { return dashboard_(today); });
+}
+
+function dashboard_(today) {
+  var samples = sampleIndex_(['bookingDate', 'typeName', 'dueDate', 'status', 'finalResult', 'reportingDate']);
   var month = today.slice(0, 7);
   var out = {
     today: today, bookedToday: 0, reportedToday: 0, pendingResults: 0, awaitingReview: 0, overdue: 0, dueToday: 0,
@@ -926,13 +1078,80 @@ function toRow_(s) {
   return r;
 }
 
+/** Every sample, all columns. Only the one-off history import needs this; screens use sampleIndex_. */
 function allSamples_() {
   if (!REQ_.samples) REQ_.samples = readTable_('Samples').rows.map(toSample_);
   return REQ_.samples;
 }
 
+var SAMPLE_HEADER_ = {};
+SAMPLE_FIELDS.forEach(function (f) { SAMPLE_HEADER_[f[0]] = f[1]; });
+
+/** Columns needed to filter, sort and count samples. */
+var INDEX_FIELDS = ['code', 'bookingId', 'bookingDate', 'locationCode', 'locationName', 'typeCode', 'typeName', 'category', 'details',
+  'collectedBy', 'dueDate', 'status', 'autoResult', 'finalResult', 'reportingDate'];
+
+/** Light copy of every sample with only the given fields (+ _row). Reads just those columns. */
+function sampleIndex_(fields, firstRow, lastRow) {
+  fields = fields || INDEX_FIELDS;
+  if (fields.indexOf('code') < 0) fields = ['code'].concat(fields); // every sample has a code, so no row is skipped as blank
+  var key = fields.join(',') + '@' + (firstRow || '') + '-' + (lastRow || '');
+  REQ_.sidx = REQ_.sidx || {};
+  if (REQ_.sidx[key]) return REQ_.sidx[key];
+  var list = readColumns_('Samples', fields.map(function (f) { return SAMPLE_HEADER_[f]; }), firstRow, lastRow).map(function (r) {
+    var o = { _row: r._row };
+    fields.forEach(function (f) { var v = r[SAMPLE_HEADER_[f]]; o[f] = v === undefined ? '' : v; });
+    return o;
+  });
+  REQ_.sidx[key] = list;
+  return list;
+}
+
+/** Samples still open (awaiting results or review): reads the Status column, then only those rows. */
+function openSamples_() {
+  var open = sampleIndex_(['status']).filter(function (s) { return s.status === STATUS.BOOKED || s.status === STATUS.ENTERED; });
+  return samplesAt_(open);
+}
+
+/** Sheet rows whose booking date is in from..to — reads only the Booking Date column. Null when no dates given. */
+function rowSpanForDates_(from, to) {
+  if (!from && !to) return null;
+  var first = 0, last = 0;
+  sampleIndex_(['bookingDate']).forEach(function (s) {
+    if ((from && s.bookingDate < from) || (to && s.bookingDate > to)) return;
+    if (!first) first = s._row;
+    last = s._row;
+  });
+  return { first: first, last: last };
+}
+
+/** Sample code → sheet row, from the code column alone. */
+function sampleRowOf_() {
+  if (REQ_.rowOf) return REQ_.rowOf;
+  var map = {};
+  sampleIndex_(['code']).forEach(function (s) { if (s.code) map[s.code] = s._row; });
+  REQ_.rowOf = map;
+  return map;
+}
+
+/** Full samples for index entries (or anything with _row), in the same order. */
+function samplesAt_(list) {
+  var got = readRows_('Samples', list.map(function (x) { return x._row; }));
+  return list.map(function (x) { return got[x._row] ? toSample_(got[x._row]) : null; }).filter(function (x) { return x; });
+}
+
+/** Full samples by code; missing codes give null in their place. */
+function samplesByCodes_(codes) {
+  var rowOf = sampleRowOf_();
+  var got = readRows_('Samples', codes.map(function (c) { return rowOf[String(c || '').trim()]; }).filter(function (r) { return r; }));
+  return codes.map(function (c) {
+    var r = got[rowOf[String(c || '').trim()]];
+    return r ? toSample_(r) : null;
+  });
+}
+
 function sampleByCode_(code) {
-  var s = findBy_(allSamples_(), 'code', String(code || '').trim());
+  var s = samplesByCodes_([code])[0];
   if (!s) throw new Error('Sample ' + code + ' not found.');
   return s;
 }
@@ -947,13 +1166,27 @@ function publicSample_(s) {
   return o;
 }
 
-function resultsByCode_() {
-  if (REQ_.results) return REQ_.results;
+/** Sample code → its Results rows (sheet row numbers), from the code column alone. */
+function resultRowsOf_() {
+  if (REQ_.resRows) return REQ_.resRows;
   var map = {};
-  readTable_('Results').rows.forEach(function (r) {
-    (map[r['Sample Code']] = map[r['Sample Code']] || []).push(r);
+  readColumns_('Results', ['Sample Code']).forEach(function (r) {
+    (map[r['Sample Code']] = map[r['Sample Code']] || []).push(r._row);
   });
-  REQ_.results = map;
+  REQ_.resRows = map;
+  return map;
+}
+
+/** Results rows for the given sample codes only: { code: [row objects in sheet order] }. */
+function resultsFor_(codes) {
+  if (!codes.length) return {};
+  var rowsOf = resultRowsOf_(), want = [];
+  codes.forEach(function (c) { (rowsOf[c] || []).forEach(function (r) { want.push(r); }); });
+  var got = readRows_('Results', want);
+  var map = {};
+  codes.forEach(function (c) {
+    map[c] = (rowsOf[c] || []).map(function (r) { return got[r]; }).filter(function (x) { return x; });
+  });
   return map;
 }
 
@@ -1061,9 +1294,8 @@ function actCreateBooking_(p, user) {
   var nowStr = now_();
 
   var result = withLock_(function () {
-    REQ_.samples = null;
     var existing = {};
-    allSamples_().forEach(function (s) { existing[s.code] = true; });
+    Object.keys(sampleRowOf_()).forEach(function (c) { existing[c] = true; });
     var counters = readTable_('Counters').rows;
     var counter = function (key) {
       var c = findBy_(counters, 'Key', key);
@@ -1100,7 +1332,6 @@ function actCreateBooking_(p, user) {
     appendRows_('Samples', rows);
     appendRows_('Counters', counters.filter(function (c) { return c._new; }));
     updateRows_('Counters', counters.filter(function (c) { return c._dirty && !c._new; }));
-    REQ_.samples = null;
     return { bookingId: bookingId, codes: codes };
   });
   audit_(user.username, 'Booked', '', result.bookingId + ': ' + result.codes.length + ' sample(s) at ' + loc.Code + ' — ' + result.codes.join(', '));
@@ -1111,7 +1342,18 @@ function actListSamples_(p) {
   var f = p || {};
   var q = String(f.q || '').trim().toLowerCase();
   var today = today_();
-  var list = allSamples_().filter(function (s) {
+  var span = rowSpanForDates_(f.from, f.to);
+  if (span && !span.first) return { total: 0, rows: [] };
+  // Read only the columns the chosen filters need (booking date is always needed for sorting).
+  var fields = ['bookingDate'];
+  if (f.locationCode) fields.push('locationCode');
+  if (f.typeCode) fields.push('typeCode');
+  if (f.status || f.overdue) fields.push('status');
+  if (f.result) fields.push('finalResult');
+  if (f.bookingId) fields.push('bookingId');
+  if (f.overdue) fields.push('dueDate');
+  if (q) ['code', 'details', 'category', 'bookingId', 'locationName', 'collectedBy'].forEach(function (k) { if (fields.indexOf(k) < 0) fields.push(k); });
+  var list = (span ? sampleIndex_(fields, span.first, span.last) : sampleIndex_(fields)).filter(function (s) {
     if (f.from && s.bookingDate < f.from) return false;
     if (f.to && s.bookingDate > f.to) return false;
     if (f.locationCode && s.locationCode !== f.locationCode) return false;
@@ -1131,20 +1373,22 @@ function actListSamples_(p) {
     return a._row < b._row ? 1 : -1;
   });
   var limit = Math.min(Number(f.limit) || 500, 3000);
-  return { total: list.length, rows: list.slice(0, limit).map(publicSample_) };
+  return { total: list.length, rows: samplesAt_(list.slice(0, limit)).map(publicSample_) };
 }
 
 function actGetSample_(p) {
   var s = sampleByCode_(p.code);
-  var audit = readTable_('Audit').rows.filter(function (a) { return a['Sample Code'] === s.code; })
+  var auditRows = readColumns_('Audit', ['Sample Code']).filter(function (a) { return a['Sample Code'] === s.code; })
+    .map(function (a) { return a._row; });
+  var got = readRows_('Audit', auditRows);
+  var audit = auditRows.map(function (r) { return got[r]; }).filter(function (a) { return a; })
     .map(function (a) { return { at: a.Timestamp, user: a.User, action: a.Action, details: a.Details }; });
-  return { sample: publicSample_(s), results: publicResults_(resultsByCode_()[s.code]), specs: specsFor_(s.typeCode), audit: audit };
+  return { sample: publicSample_(s), results: publicResults_(resultsFor_([s.code])[s.code]), specs: specsFor_(s.typeCode), audit: audit };
 }
 
 function actUpdateSample_(p, user) {
   var m = getMasters_();
   return withLock_(function () {
-    REQ_.samples = null;
     var s = sampleByCode_(p.code);
     if (s.status !== STATUS.BOOKED) throw new Error('Only samples still awaiting results can be edited.');
     var type = findBy_(m.sampleTypes, 'Code', s.typeCode);
@@ -1181,7 +1425,6 @@ function actRejectSample_(p, user) {
   var note = cleanText_(p.note, 200, 'Note');
   if (reason === 'Other' && !note) throw new Error('Describe the reason when choosing "Other".');
   return withLock_(function () {
-    REQ_.samples = null;
     var s = sampleByCode_(p.code);
     if (s.status === STATUS.REPORTED || s.status === STATUS.REJECTED) throw new Error('Sample is already ' + s.status.toLowerCase() + '.');
     s.status = STATUS.REJECTED;
@@ -1207,7 +1450,7 @@ function valuesFromResults_(rows) {
 
 function actPendingResults_(p) {
   var m = getMasters_();
-  var all = allSamples_().filter(function (s) { return s.status === STATUS.BOOKED || s.status === STATUS.ENTERED; });
+  var all = openSamples_();
   var counts = {};
   all.forEach(function (s) {
     var k = s.typeCode;
@@ -1215,7 +1458,6 @@ function actPendingResults_(p) {
     if (s.status === STATUS.BOOKED) counts[k].booked++; else counts[k].entered++;
   });
   var typeCode = p.typeCode || '';
-  var res = resultsByCode_();
   var list = all.filter(function (s) {
     if (s.typeCode !== typeCode) return false;
     if (p.locationCode && s.locationCode !== p.locationCode) return false;
@@ -1224,6 +1466,7 @@ function actPendingResults_(p) {
     if (!p.includeEntered && s.status !== STATUS.BOOKED) return false;
     return true;
   }).sort(function (a, b) { return a._row - b._row; });
+  var res = resultsFor_(list.map(function (s) { return s.code; }));
   return {
     counts: counts,
     specs: typeCode ? specsFor_(typeCode, m) : [],
@@ -1248,14 +1491,13 @@ function actSaveResults_(p, user) {
   var review = yes_(setting_('Require Review'));
   var saved = [], failed = [];
   withLock_(function () {
-    REQ_.samples = null;
-    REQ_.results = null;
-    var resMap = resultsByCode_();
+    var found = samplesByCodes_(items.map(function (it) { return it.code; }));
+    var resMap = resultsFor_(found.filter(function (x) { return x; }).map(function (x) { return x.code; }));
     var today = today_(), nowStr = now_();
     var toDelete = [], toAppend = [], toUpdate = [];
     var specCache = {};
-    items.forEach(function (item) {
-      var s = findBy_(allSamples_(), 'code', item.code);
+    items.forEach(function (item, n) {
+      var s = found[n];
       if (!s) { failed.push({ code: item.code, errors: ['Sample not found.'] }); return; }
       if (s.status !== STATUS.BOOKED && s.status !== STATUS.ENTERED) {
         failed.push({ code: s.code, errors: ['Sample is ' + s.status + '; results can no longer be changed here.'] });
@@ -1328,13 +1570,13 @@ function actSaveResults_(p, user) {
 }
 
 function actPendingReview_(p) {
-  var res = resultsByCode_();
-  var rows = allSamples_().filter(function (s) {
+  var rows = openSamples_().filter(function (s) {
     if (s.status !== STATUS.ENTERED) return false;
     if (p.typeCode && s.typeCode !== p.typeCode) return false;
     if (p.locationCode && s.locationCode !== p.locationCode) return false;
     return true;
   }).sort(function (a, b) { return a._row - b._row; });
+  var res = resultsFor_(rows.map(function (s) { return s.code; }));
   return {
     rows: rows.map(function (s) {
       var o = publicSample_(s);
@@ -1349,11 +1591,11 @@ function actApprove_(p, user) {
   if (!items.length) throw new Error('Select at least one sample.');
   var approved = [], failed = [];
   withLock_(function () {
-    REQ_.samples = null;
+    var found = samplesByCodes_(items.map(function (it) { return it.code; }));
     var today = today_(), nowStr = now_();
     var toUpdate = [];
-    items.forEach(function (it) {
-      var s = findBy_(allSamples_(), 'code', it.code);
+    items.forEach(function (it, n) {
+      var s = found[n];
       if (!s || s.status !== STATUS.ENTERED) { failed.push({ code: it.code, error: 'Not awaiting review.' }); return; }
       var fr = it.finalResult || (s.autoResult === 'Pass' || s.autoResult === 'Fail' ? s.autoResult : '');
       if (fr !== 'Pass' && fr !== 'Fail') { failed.push({ code: s.code, error: 'Choose Pass or Fail.' }); return; }
@@ -1386,7 +1628,6 @@ function actSendBack_(p, user) {
   var note = cleanText_(p.note, 300, 'Note');
   if (!note) throw new Error('Write a note for the analyst.');
   return withLock_(function () {
-    REQ_.samples = null;
     var s = sampleByCode_(p.code);
     if (s.status !== STATUS.ENTERED) throw new Error('Sample is not awaiting review.');
     s.status = STATUS.BOOKED;
@@ -1403,11 +1644,10 @@ function actReopen_(p, user) {
   var reason = cleanText_(p.reason, 300, 'Reason');
   if (!reason) throw new Error('Give a reason for reopening.');
   return withLock_(function () {
-    REQ_.samples = null;
     var s = sampleByCode_(p.code);
     if (s.status !== STATUS.REPORTED && s.status !== STATUS.REJECTED) throw new Error('Only reported or rejected samples can be reopened.');
     var before = s.status + (s.finalResult ? ' ' + s.finalResult : '') + (s.reportingDate ? ' on ' + s.reportingDate : '') + (s.rejectReason ? ' (' + s.rejectReason + ')' : '');
-    var hasResults = (resultsByCode_()[s.code] || []).length > 0;
+    var hasResults = (resultRowsOf_()[s.code] || []).length > 0;
     s.status = hasResults && yes_(setting_('Require Review')) ? STATUS.ENTERED : STATUS.BOOKED;
     s.finalResult = '';
     s.overrideReason = '';
@@ -1429,14 +1669,26 @@ function actReopen_(p, user) {
 // ======================================================================================
 function actSummary_(p) {
   var range = p.kind === 'custom' ? Lib.customRange(p.from, p.to) : Lib.periodRange(p.kind || 'daily', p.date || today_());
+  var today = today_();
+  var key = ['sum', version_('DATA_VERSION'), version_('MASTERS_VERSION'), p.kind || 'daily', range.from, range.to, today, props_().SPREADSHEET_ID || ''].join(':');
+  return cached_(key, 300, function () { return summary_(range, today); });
+}
+
+function summary_(range, today) {
   var m = getMasters_();
   var types = m.sampleTypes.filter(active_).map(function (t) { return { code: t.Code, name: t.Name }; });
   var locations = m.locations.filter(active_).map(function (l) { return { code: l.Code, name: l['Location Name'] }; });
-  var s = Lib.summarize(allSamples_(), { from: range.from, to: range.to, today: today_(), types: types, locations: locations });
+  var index = sampleIndex_(['code', 'bookingDate', 'locationCode', 'locationName', 'typeCode', 'typeName', 'dueDate', 'status', 'finalResult', 'reportingDate']);
+  var s = Lib.summarize(index, { from: range.from, to: range.to, today: today, types: types, locations: locations });
+  // Failed and overdue lists need the full sample rows; fetch just those.
+  var full = {};
+  samplesAt_(s.failed.concat(s.overdue)).forEach(function (x) { full[x._row] = x; });
+  var missing = Object.keys(full).map(function (r) { return full[r]; }).filter(function (x) { return !x.resultSummary; }).map(function (x) { return x.code; });
+  var res = missing.length ? resultsFor_(missing) : {};
   var brief = function (x) {
+    x = full[x._row] || x;
     var o = publicSample_(x);
-    o.resultText = x.resultSummary ||
-      (resultsByCode_()[x.code] || []).map(function (r) { return r.Parameter + ': ' + r.Display; }).join('; ');
+    o.resultText = x.resultSummary || (res[x.code] || []).map(function (r) { return r.Parameter + ': ' + r.Display; }).join('; ');
     return o;
   };
   s.failed = s.failed.map(brief);
@@ -1448,7 +1700,7 @@ function actSummary_(p) {
 function actRegister_(p) {
   var m = getMasters_();
   var listed = actListSamples_(Object.assign({}, p, { limit: 3000 }));
-  var res = resultsByCode_();
+  var res = resultsFor_(listed.rows.map(function (s) { return s.code; }));
   var used = {};
   listed.rows.forEach(function (s) { (res[s.code] || []).forEach(function (r) { used[r['Parameter Code']] = r.Parameter; }); });
   var params = m.parameters.filter(function (x) { return used[x.Code]; }).map(function (x) { return { code: x.Code, name: x.Name }; });
@@ -1461,16 +1713,17 @@ function actRegister_(p) {
 }
 
 function actTestReport_(p) {
-  var list;
-  if (p.bookingId) list = allSamples_().filter(function (s) { return s.bookingId === p.bookingId; });
-  else if (p.codes && p.codes.length) list = allSamples_().filter(function (s) { return p.codes.indexOf(s.code) >= 0; });
-  else if (p.locationCode && p.date) list = allSamples_().filter(function (s) { return s.locationCode === p.locationCode && s.bookingDate === p.date; });
+  var list, idx = sampleIndex_(['code', 'bookingId', 'bookingDate', 'locationCode', 'status']);
+  if (p.bookingId) list = idx.filter(function (s) { return s.bookingId === p.bookingId; });
+  else if (p.codes && p.codes.length) list = idx.filter(function (s) { return p.codes.indexOf(s.code) >= 0; });
+  else if (p.locationCode && p.date) list = idx.filter(function (s) { return s.locationCode === p.locationCode && s.bookingDate === p.date; });
   else throw new Error('Choose a booking, or a location and date.');
   list = list.filter(function (s) { return s.status !== STATUS.REJECTED; }).sort(function (a, b) { return a._row - b._row; });
   if (!list.length) throw new Error('No samples found for this report.');
+  list = samplesAt_(list);
   var m = getMasters_();
   var loc = findBy_(m.locations, 'Code', list[0].locationCode) || {};
-  var res = resultsByCode_();
+  var res = resultsFor_(list.map(function (s) { return s.code; }));
   var methods = {};
   m.parameters.forEach(function (x) { if (x.Method) methods[x.Name] = x.Method; });
   return {

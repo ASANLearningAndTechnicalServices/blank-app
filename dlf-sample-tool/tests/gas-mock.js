@@ -18,6 +18,8 @@ const TZ_OFFSET_MIN = 330; // Asia/Kolkata, no DST
 class MockRange {
   constructor(sheet, row, col, nr, nc) { Object.assign(this, { sheet, row, col, nr, nc }); }
   getValues() {
+    const st = this.sheet.ss.stats;
+    if (st) { st.reads++; st.cells += this.nr * this.nc; }
     const out = [];
     for (let r = 0; r < this.nr; r++) {
       const row = [];
@@ -32,6 +34,7 @@ class MockRange {
   }
   setValues(values) {
     if (values.length !== this.nr || values.some((r) => r.length !== this.nc)) throw new Error('setValues: dimensions do not match range');
+    if (this.sheet.ss.stats) this.sheet.ss.stats.writes++;
     values.forEach((rowVals, r) => {
       const idx = this.row - 1 + r;
       while (this.sheet.data.length <= idx) this.sheet.data.push([]);
@@ -72,7 +75,7 @@ class MockSheet {
     if (row < 1 || col < 1) throw new Error('Range out of bounds: ' + row + ',' + col);
     return new MockRange(this, row, col, nr || 1, nc || 1);
   }
-  deleteRows(start, n) { this.data.splice(start - 1, n); }
+  deleteRows(start, n) { if (this.ss.stats) this.ss.stats.writes++; this.data.splice(start - 1, n); }
   setFrozenRows() {}
   hideSheet() { this.hidden = true; }
 }
@@ -97,6 +100,8 @@ function makeServices(opts = {}) {
   const props = {};
   const cache = new Map();
   const logs = [];
+  const stats = { reads: 0, cells: 0, writes: 0, formatDate: 0, opens: 0 };
+  active.stats = stats;
   let nowFn = opts.now || (() => new Date());
 
   const local = (d) => new Date(d.getTime() + TZ_OFFSET_MIN * 60000); // shift, then read UTC fields
@@ -111,6 +116,7 @@ function makeServices(opts = {}) {
     base64Encode(bytes) { return Buffer.from(bytes.map((b) => (b + 256) % 256)).toString('base64'); },
     getUuid() { return crypto.randomUUID(); },
     formatDate(date, tz, fmt) {
+      stats.formatDate++;
       const d = local(date);
       const map = { yyyy: d.getUTCFullYear(), MM: pad(d.getUTCMonth() + 1, 2), dd: pad(d.getUTCDate(), 2), HH: pad(d.getUTCHours(), 2), mm: pad(d.getUTCMinutes(), 2) };
       return fmt.replace(/yyyy|MM|dd|HH|mm/g, (k) => map[k]);
@@ -129,13 +135,14 @@ function makeServices(opts = {}) {
     Session: { getScriptTimeZone: () => 'Asia/Kolkata' },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => active,
-      openById: (id) => { if (!registry[id]) throw new Error('Spreadsheet ' + id + ' not found'); return registry[id]; },
+      openById: (id) => { if (!registry[id]) throw new Error('Spreadsheet ' + id + ' not found'); stats.opens++; return registry[id]; },
       flush() {},
       getUi() { throw new Error('Cannot call SpreadsheetApp.getUi() from this context.'); }
     },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (k) => (k in props ? props[k] : null),
+        getProperties: () => Object.assign({}, props),
         setProperty: (k, v) => { props[k] = String(v); }
       })
     },
@@ -166,7 +173,8 @@ function makeServices(opts = {}) {
   SandboxDate.prototype = RealDate.prototype;
 
   return {
-    services, registry, active, props, cache, logs, SandboxDate,
+    services, registry, active, props, cache, logs, SandboxDate, stats,
+    resetStats() { Object.keys(stats).forEach((k) => { stats[k] = 0; }); },
     setNow(fn) { nowFn = fn; },
     addSpreadsheet(id) { const s = new MockSpreadsheet(id); registry[id] = s; return s; }
   };

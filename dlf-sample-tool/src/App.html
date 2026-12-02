@@ -52,6 +52,7 @@
   function run(btn, fn) {
     if (btn) btn.disabled = true;
     return Promise.resolve().then(fn).catch(function (e) {
+      if (btn && !btn.isConnected) return; // screen was left meanwhile
       if (e && e.message !== 'Session expired') toast(e.message || String(e), 'error');
     }).then(function (v) { if (btn) btn.disabled = false; return v; });
   }
@@ -275,15 +276,23 @@
     var v = VIEWS.filter(function (x) { return x.id === viewId; })[0];
     if (!v || !can(v.roles)) v = VIEWS[0];
     S.view = v.id;
-    if (state) S.vs[v.id] = Object.assign({}, S.vs[v.id] || {}, state);
+    // A link with filters (e.g. a dashboard card) runs its search straight away.
+    if (state) S.vs[v.id] = Object.assign({}, S.vs[v.id] || {}, state, { autoSearch: true });
     $('#nav').innerHTML = visibleViews().map(function (x) {
       return '<button type="button" data-view="' + x.id + '" class="' + (x.id === v.id ? 'active' : '') + '">' + esc(x.label) + '</button>';
     }).join('');
     $$('#nav button').forEach(function (b) { b.addEventListener('click', function () { go(b.getAttribute('data-view')); }); });
-    var main = $('#main');
+    // Each visit renders into its own container. If you move to another screen before a slow screen
+    // finishes loading, its container is no longer on the page, so its late reply changes nothing.
+    var host = $('#main');
+    var main = document.createElement('div');
+    main.className = 'view';
     main.innerHTML = loading;
+    host.innerHTML = '';
+    host.appendChild(main);
     Promise.resolve().then(function () { return v.render(main, S.vs[v.id] = S.vs[v.id] || {}); }).catch(function (e) {
       if (e && e.message === 'Session expired') return;
+      if (!main.isConnected) return;
       main.innerHTML = '<div class="panel"><div class="error-text">' + esc(e.message || e) + '</div></div>';
     });
   }
@@ -307,7 +316,7 @@
         '<div class="cards">' +
         card('Booked today', d.bookedToday, '', { view: 'samples', state: { from: t, to: t, status: '', overdue: false } }) +
         card('Awaiting results', d.pendingResults, '', can(['Analyst']) ? { view: 'results' } : { view: 'samples', state: { status: 'Booked', from: '', to: '', overdue: false } }) +
-        (review ? card('Awaiting review', d.awaitingReview, d.awaitingReview ? 'warn' : '', can(['Reviewer']) ? { view: 'review' } : null) : '') +
+        (review ? card('Awaiting review', d.awaitingReview, d.awaitingReview ? 'warn' : '', can(['Reviewer']) ? { view: 'review', state: {} } : null) : '') +
         card('Overdue', d.overdue, d.overdue ? 'fail' : '', { view: 'samples', state: { overdue: true, status: '', from: '', to: '' } }) +
         card('Due today', d.dueToday, d.dueToday ? 'warn' : '') +
         card('Reported today', d.reportedToday, 'pass') +
@@ -514,7 +523,7 @@
       field('Search', '<input type="text" name="q" value="' + esc(st.q || '') + '" placeholder="Code, details, booking ID…">') +
       field('Only overdue', '<label class="check"><input type="checkbox" name="overdue"' + (st.overdue ? ' checked' : '') + '> Past due date, not reported</label>') +
       '</form><div class="actions"><button class="btn primary" id="sm-go">Search</button><button class="btn" id="sm-csv">Export CSV</button></div></div>' +
-      '<div id="sm-out">' + loading + '</div>';
+      '<div id="sm-out"><div class="panel empty">Choose filters and press <b>Search</b>.</div></div>';
     var form = $('#sm-form', main);
     var read = function () {
       ['from', 'to', 'locationCode', 'typeCode', 'status', 'result', 'q'].forEach(function (k) { st[k] = form.elements[k].value; });
@@ -522,14 +531,17 @@
     };
     var search = function (btn) {
       read();
+      var out = $('#sm-out', main), before = out.innerHTML, ok = false;
+      out.innerHTML = loading;
+      var q = { from: st.from, to: st.to, locationCode: st.locationCode, typeCode: st.typeCode, status: st.status, result: st.result, q: st.q, overdue: st.overdue };
       return run(btn, function () {
-        return call('register', st).then(function (d) { st.data = d; renderSampleTable($('#sm-out', main), d); });
-      });
+        return call('register', q).then(function (d) { ok = true; st.data = d; renderSampleTable(out, d); });
+      }).then(function () { if (!ok) out.innerHTML = before; });
     };
     $('#sm-go', main).addEventListener('click', function () { search(this); });
     form.addEventListener('submit', function (e) { e.preventDefault(); search($('#sm-go', main)); });
     $('#sm-csv', main).addEventListener('click', function () {
-      if (!st.data) return;
+      if (!st.data) { toast('Search first, then export.', 'error'); return; }
       var d = st.data;
       var head = ['Sample Code', 'Booking ID', 'Booking Date', 'Location Code', 'Location', 'Company', 'Sample Type', 'Category', 'Details', 'Quantity', 'Unit',
         'Packaging', 'Batch No', 'Mfg Date', 'Exp Date', 'Concerned Person', 'Mobile', 'Collected By', 'Due Date', 'Status', 'Auto Result', 'Final Result',
@@ -544,7 +556,9 @@
       }));
       downloadCsv('samples_' + (st.from || 'all') + '_' + (st.to || 'all') + '.csv', rows);
     });
-    search($('#sm-go', main));
+    // Nothing is loaded until you search — except when a link brought its own filters.
+    if (st.autoSearch) { st.autoSearch = false; search($('#sm-go', main)); }
+    else if (st.data) renderSampleTable($('#sm-out', main), st.data);
   }
 
   function renderSampleTable(box, d) {
@@ -694,35 +708,42 @@
   }
 
   function viewResults(main, st) {
-    if (!st.typeCode && L().sampleTypes.length) st.typeCode = L().sampleTypes[0].code;
     main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Results entry</h2></div><div id="rs-tabs" class="tabs"></div>' +
       '<div class="grid">' +
       field('Location', '<select id="rs-loc">' + options(locOptions(), st.locationCode, 'All') + '</select>') +
       field('Booked from', '<input type="date" id="rs-from" value="' + esc(st.from || '') + '">') +
       field('Booked to', '<input type="date" id="rs-to" value="' + esc(st.to || '') + '">') +
       (S.init.settings.requireReview ? field('Corrections', '<label class="check"><input type="checkbox" id="rs-inc"' + (st.includeEntered ? ' checked' : '') + '> Also show results awaiting review</label>') : '') +
-      '</div></div><div id="rs-out">' + loading + '</div>';
+      '</div></div><div id="rs-out"><div class="panel empty">Pick a sample type above to load the samples waiting for results.</div></div>';
     var reload = function () {
+      if (!st.typeCode) return Promise.resolve();
       st.locationCode = $('#rs-loc', main).value;
       st.from = $('#rs-from', main).value;
       st.to = $('#rs-to', main).value;
       st.includeEntered = $('#rs-inc', main) ? $('#rs-inc', main).checked : false;
       $('#rs-out', main).innerHTML = loading;
-      return call('pendingResults', st).then(function (d) { renderResultsTabs(main, st, d); renderResultsGrid(main, st, d); })
-        .catch(function (e) { $('#rs-out', main).innerHTML = '<div class="panel error-text">' + esc(e.message) + '</div>'; });
+      var q = { typeCode: st.typeCode, locationCode: st.locationCode, from: st.from, to: st.to, includeEntered: st.includeEntered };
+      return call('pendingResults', q).then(function (d) { renderResultsTabs(main, st, d); renderResultsGrid(main, st, d); })
+        .catch(function (e) { if (main.isConnected) $('#rs-out', main).innerHTML = '<div class="panel error-text">' + esc(e.message) + '</div>'; });
     };
     st.reload = reload;
     ['#rs-loc', '#rs-from', '#rs-to', '#rs-inc'].forEach(function (id) { var el = $(id, main); if (el) el.addEventListener('change', reload); });
-    return reload();
+    st.typeCode = '';
+    renderResultsTabs(main, st, null);
+    return Promise.resolve();
   }
 
   function renderResultsTabs(main, st, d) {
     $('#rs-tabs', main).innerHTML = L().sampleTypes.map(function (t) {
-      var c = d.counts[t.code] || { booked: 0, entered: 0 };
-      return '<button type="button" data-t="' + esc(t.code) + '" class="' + (t.code === st.typeCode ? 'active' : '') + '">' + esc(t.name) + ' · ' + c.booked + '</button>';
+      var c = d && (d.counts[t.code] || { booked: 0, entered: 0 });
+      return '<button type="button" data-t="' + esc(t.code) + '" class="' + (t.code === st.typeCode ? 'active' : '') + '">' + esc(t.name) + (c ? ' · ' + c.booked : '') + '</button>';
     }).join('');
     $$('#rs-tabs button', main).forEach(function (b) {
-      b.addEventListener('click', function () { st.typeCode = b.getAttribute('data-t'); st.reload(); });
+      b.addEventListener('click', function () {
+        st.typeCode = b.getAttribute('data-t');
+        $$('#rs-tabs button', main).forEach(function (x) { x.classList.toggle('active', x === b); });
+        st.reload();
+      });
     });
   }
 
@@ -787,16 +808,21 @@
     main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Review &amp; approve</h2></div><div class="grid">' +
       field('Sample type', '<select id="rv-type">' + options(typeOptions(), st.typeCode, 'All') + '</select>') +
       field('Location', '<select id="rv-loc">' + options(locOptions(), st.locationCode, 'All') + '</select>') +
-      '</div></div><div id="rv-out">' + loading + '</div>';
+      '</div><div class="actions"><button class="btn primary" id="rv-go">Show samples awaiting review</button></div></div>' +
+      '<div id="rv-out"><div class="panel empty">Choose filters if needed and press <b>Show samples awaiting review</b>.</div></div>';
     var reload = function () {
       st.typeCode = $('#rv-type', main).value;
       st.locationCode = $('#rv-loc', main).value;
-      return call('pendingReview', st).then(function (d) { renderReview(main, st, d); });
+      var out = $('#rv-out', main), before = out.innerHTML, ok = false;
+      out.innerHTML = loading;
+      return run($('#rv-go', main), function () {
+        return call('pendingReview', { typeCode: st.typeCode, locationCode: st.locationCode }).then(function (d) { ok = true; renderReview(main, st, d); });
+      }).then(function () { if (!ok) out.innerHTML = before; });
     };
-    $('#rv-type', main).addEventListener('change', reload);
-    $('#rv-loc', main).addEventListener('change', reload);
+    $('#rv-go', main).addEventListener('click', reload);
     st.reload = reload;
-    return reload();
+    if (st.autoSearch) { st.autoSearch = false; return reload(); }
+    return Promise.resolve();
   }
 
   function renderReview(main, st, d) {
@@ -886,12 +912,15 @@
     $('#su-kind', body).addEventListener('change', function () { st.kind = this.value; dates(); });
     var show = function (btn) {
       if (st.kind === 'custom') { st.from = $('#su-from', body).value; st.to = $('#su-to', body).value; } else st.date = $('#su-date', body).value;
+      var out = $('#su-out', body), before = out.innerHTML, ok = false;
+      out.innerHTML = loading;
       return run(btn, function () {
         return call('summary', { kind: st.kind, date: st.date, from: st.from, to: st.to }).then(function (d) {
+          ok = true;
           st.summary = d;
-          $('#su-out', body).innerHTML = summaryHtml(d);
+          out.innerHTML = summaryHtml(d);
         });
-      });
+      }).then(function () { if (!ok) out.innerHTML = before; });
     };
     $('#su-go', body).addEventListener('click', function () { show(this); });
     $('#su-print', body).addEventListener('click', function () {
@@ -920,7 +949,8 @@
       }
       downloadCsv('summary_' + d.from + '_' + d.to + '.csv', rows);
     });
-    return show($('#su-go', body));
+    if (st.summary) $('#su-out', body).innerHTML = summaryHtml(st.summary);
+    else $('#su-out', body).innerHTML = '<div class="panel empty">Choose a period and press <b>Show summary</b>.</div>';
   }
 
   function summaryHtml(d) {
