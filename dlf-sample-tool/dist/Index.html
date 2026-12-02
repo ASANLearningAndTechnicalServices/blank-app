@@ -1,0 +1,1437 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DLF Sample Tool</title>
+  <style>
+  :root {
+    --bg: #f5f7fa;
+    --panel: #ffffff;
+    --ink: #1c2430;
+    --muted: #5b6676;
+    --line: #dde3ea;
+    --brand: #1f5fa8;
+    --brand-ink: #ffffff;
+    --brand-soft: #e8f0fa;
+    --pass: #1e7a46;
+    --pass-soft: #e3f4ea;
+    --fail: #b42318;
+    --fail-soft: #fde8e6;
+    --warn: #9a6400;
+    --warn-soft: #fff4dc;
+    --info-soft: #eef1f5;
+    --radius: 8px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  h1, h2, h3, h4 { margin: 0 0 .5rem; line-height: 1.25; }
+  h2 { font-size: 1.25rem; }
+  h3 { font-size: 1.05rem; }
+  a { color: var(--brand); }
+  .boot { padding: 3rem; text-align: center; color: var(--muted); }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .nowrap { white-space: nowrap; }
+  .right { text-align: right; }
+  .center { text-align: center; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+  .error-text { color: var(--fail); white-space: pre-line; }
+
+  /* Layout */
+  .topbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--brand); color: var(--brand-ink); }
+  .topbar .title { font-weight: 600; font-size: 15px; }
+  .topbar .sub { opacity: .8; font-size: 12px; }
+  .topbar .spacer { flex: 1; }
+  .topbar button { background: rgba(255,255,255,.15); border: 0; color: inherit; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+  .topbar button:hover { background: rgba(255,255,255,.25); }
+  .nav { display: flex; gap: 4px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .nav button { border: 0; background: transparent; padding: 7px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; color: var(--muted); }
+  .nav button.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+  .nav button .count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--brand); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+  main { padding: 16px; max-width: 1400px; margin: 0 auto; }
+
+  /* Panels */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; margin-bottom: 16px; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .panel-head h2, .panel-head h3 { margin: 0; flex: 1; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); }
+  .card .k { font-size: 12px; color: var(--muted); }
+  .card .v { font-size: 24px; font-weight: 600; margin-top: 2px; }
+  .card.pass .v { color: var(--pass); }
+  .card.fail .v { color: var(--fail); }
+  .card.warn .v { color: var(--warn); }
+  .card.click { cursor: pointer; }
+  .card.click:hover { border-color: var(--brand); }
+
+  /* Forms */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field > label { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .field .req::after { content: " *"; color: var(--fail); }
+  .field .help { font-size: 11.5px; color: var(--muted); }
+  input[type=text], input[type=password], input[type=number], input[type=date], input[type=email], select, textarea {
+    width: 100%; padding: 7px 9px; border: 1px solid #c7d0db; border-radius: 6px; background: #fff; min-height: 34px;
+  }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
+  input[readonly], input:disabled, select:disabled { background: #f1f3f6; color: var(--muted); }
+  textarea { min-height: 60px; resize: vertical; }
+  .check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 6px; border: 1px solid #c7d0db; background: #fff; cursor: pointer; min-height: 34px; white-space: nowrap; }
+  .btn:hover { border-color: var(--brand); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.danger { color: var(--fail); border-color: #f0b8b2; }
+  .btn.small { padding: 3px 9px; min-height: 28px; font-size: 13px; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .icon-btn { border: 0; background: transparent; font-size: 22px; line-height: 1; cursor: pointer; color: var(--muted); padding: 2px 8px; }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { background: #f3f6f9; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; position: sticky; top: 0; z-index: 1; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td { background: #f7fafd; }
+  tr.total td { font-weight: 600; background: #f8fafc; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .empty { padding: 24px; text-align: center; color: var(--muted); }
+
+  /* Badges */
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--info-soft); color: var(--muted); }
+  .badge.Pass { background: var(--pass-soft); color: var(--pass); }
+  .badge.Fail { background: var(--fail-soft); color: var(--fail); }
+  .badge.Review { background: var(--warn-soft); color: var(--warn); }
+  .badge.Booked { background: var(--brand-soft); color: var(--brand); }
+  .badge.Entered { background: var(--warn-soft); color: var(--warn); }
+  .badge.Reported { background: var(--pass-soft); color: var(--pass); }
+  .badge.Rejected { background: #eceff3; color: #6b7280; text-decoration: line-through; }
+  .badge.overdue { background: var(--fail-soft); color: var(--fail); }
+
+  /* Booking lines */
+  .line-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin-bottom: 10px; background: #fbfcfe; }
+  .line-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .line-head .n { font-weight: 600; flex: 1; }
+
+  /* Results grid */
+  .res-input { display: flex; gap: 4px; align-items: center; min-width: 190px; }
+  .res-input select.q { width: 52px; padding: 6px 2px; }
+  .res-input input.v { width: 78px; }
+  .res-input select.e { width: 64px; padding: 6px 2px; }
+  select.t { min-width: 110px; }
+  .res-input .x { color: var(--muted); font-size: 12px; }
+  .row-msg { font-size: 12px; margin-top: 4px; white-space: pre-line; }
+  .row-msg.err { color: var(--fail); }
+  .row-msg.ok { color: var(--pass); }
+  .note { background: var(--warn-soft); color: var(--warn); border-radius: 6px; padding: 4px 8px; font-size: 12px; margin-top: 4px; }
+  .callout { background: var(--brand-soft); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 12px; }
+  .callout.warn { background: var(--warn-soft); color: #6b4700; }
+
+  /* Tabs */
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tabs button { border: 1px solid var(--line); background: #fff; padding: 6px 12px; border-radius: 16px; cursor: pointer; }
+  .tabs button.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+
+  /* Modal + toast */
+  .modal { position: fixed; inset: 0; background: rgba(16, 24, 40, .45); display: flex; align-items: flex-start; justify-content: center; padding: 40px 12px; z-index: 50; overflow-y: auto; }
+  .modal-box { background: #fff; border-radius: 10px; width: min(760px, 100%); box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+  .modal-head { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .modal-head h3 { flex: 1; margin: 0; }
+  #modal-body { padding: 16px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
+  .toast-item { background: #1c2430; color: #fff; padding: 9px 14px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,.2); max-width: 90vw; white-space: pre-line; }
+  .toast-item.error { background: var(--fail); }
+  .toast-item.success { background: var(--pass); }
+
+  .login { max-width: 380px; margin: 8vh auto; }
+  .kv { display: grid; grid-template-columns: 160px 1fr; gap: 4px 12px; }
+  .kv div:nth-child(odd) { color: var(--muted); }
+  .temp-pass { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 20px; background: var(--brand-soft); padding: 8px 12px; border-radius: 6px; display: inline-block; letter-spacing: 1px; }
+  .busy { opacity: .6; pointer-events: none; }
+
+  /* Printable report */
+  #print-area { display: none; }
+  .report { background: #fff; color: #000; padding: 24px; font-size: 12.5px; }
+  .report h1 { font-size: 18px; margin: 0; }
+  .report h2 { font-size: 15px; margin: 4px 0 12px; }
+  .report table th, .report table td { border: 1px solid #999; padding: 5px 7px; }
+  .report table th { background: #eee; color: #000; position: static; }
+  .report .meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 24px; margin: 12px 0; }
+  .report .sign { display: flex; justify-content: space-between; margin-top: 48px; }
+  .report .provisional { border: 2px solid var(--fail); color: var(--fail); padding: 6px 10px; font-weight: 700; margin: 8px 0; display: inline-block; }
+  .report .page-break { page-break-after: always; }
+
+  @media (max-width: 640px) {
+    main { padding: 10px; }
+    .panel { padding: 12px; }
+    .kv { grid-template-columns: 1fr; }
+    .topbar .sub, .topbar .who { display: none; }
+    .topbar button { padding: 5px 8px; font-size: 13px; }
+  }
+  @media print {
+    body.print-report #app, body.print-report #toast, body.print-report #modal { display: none !important; }
+    body.print-report #print-area { display: block; }
+    body:not(.print-report) .no-print, body:not(.print-report) .nav, body:not(.print-report) .topbar { display: none !important; }
+    body { background: #fff; }
+    .panel { box-shadow: none; border: 0; padding: 0; }
+    th { position: static; }
+  }
+</style>
+
+</head>
+<body>
+  <div id="app"><div class="boot">Loading…</div></div>
+  <div id="print-area"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="modal-title"></h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">×</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <script>
+(function () {
+  'use strict';
+
+  // ===================================================================== state & utils
+  var S = { token: null, init: null, view: 'dashboard', vs: {} };
+  var TOKEN_KEY = 'dlf-sample-tool.token';
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  function esc(v) {
+    return String(v === null || v === undefined ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function loadToken() { try { return sessionStorage.getItem(TOKEN_KEY); } catch (e) { return S.token; } }
+  function saveToken(t) { S.token = t; try { if (t) sessionStorage.setItem(TOKEN_KEY, t); else sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* in-memory only */ } }
+
+  function call(action, payload) {
+    return new Promise(function (resolve, reject) {
+      google.script.run
+        .withSuccessHandler(function (txt) {
+          var r;
+          try { r = JSON.parse(txt); } catch (e) { reject(new Error('Unexpected server reply.')); return; }
+          if (r.ok) { resolve(r.data); return; }
+          if (r.error === 'SESSION_EXPIRED') {
+            saveToken(null);
+            renderLogin('Your session has ended. Please sign in again.');
+            reject(new Error('Session expired'));
+            return;
+          }
+          reject(new Error(r.error));
+        })
+        .withFailureHandler(function (err) { reject(new Error(err && err.message ? err.message : String(err))); })
+        .api(S.token, action, JSON.stringify(payload || {}));
+    });
+  }
+
+  function toast(msg, kind) {
+    var el = document.createElement('div');
+    el.className = 'toast-item ' + (kind || '');
+    el.textContent = msg;
+    var box = $('#toast');
+    while (box.children.length >= 3) box.removeChild(box.firstChild);
+    box.appendChild(el);
+    setTimeout(function () { el.remove(); }, kind === 'error' ? 7000 : 3500);
+  }
+
+  /** Runs an async task with a busy button and error toast. */
+  function run(btn, fn) {
+    if (btn) btn.disabled = true;
+    return Promise.resolve().then(fn).catch(function (e) {
+      if (e && e.message !== 'Session expired') toast(e.message || String(e), 'error');
+    }).then(function (v) { if (btn) btn.disabled = false; return v; });
+  }
+
+  function openModal(title, html) {
+    $('#modal-title').textContent = title;
+    $('#modal-body').innerHTML = html;
+    $('#modal').classList.remove('hidden');
+    return $('#modal-body');
+  }
+  function closeModal() { $('#modal').classList.add('hidden'); $('#modal-body').innerHTML = ''; }
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-action="close-modal"]') || e.target === $('#modal')) closeModal();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+
+  /** list: strings or {value,label}. */
+  function options(list, selected, placeholder) {
+    var out = placeholder !== undefined ? '<option value="">' + esc(placeholder) + '</option>' : '';
+    (list || []).forEach(function (o) {
+      var v = typeof o === 'object' ? o.value : o, l = typeof o === 'object' ? o.label : o;
+      out += '<option value="' + esc(v) + '"' + (String(v) === String(selected) ? ' selected' : '') + '>' + esc(l) + '</option>';
+    });
+    return out;
+  }
+
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function fmtDate(iso) {
+    if (!iso) return '';
+    var m = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(iso);
+    return m ? m[3] + ' ' + MONTHS[+m[2] - 1] + ' ' + m[1] + (m[4] || '') : iso;
+  }
+  function addDays(iso, n) {
+    var d = new Date(iso + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+  function today() { return S.init ? S.init.settings.today : new Date().toISOString().slice(0, 10); }
+
+  function statusBadge(s) {
+    var cls = { 'Booked': 'Booked', 'Results Entered': 'Entered', 'Reported': 'Reported', 'Rejected': 'Rejected' }[s] || '';
+    var label = s === 'Booked' ? 'Awaiting results' : s === 'Results Entered' ? 'Awaiting review' : s;
+    return s ? '<span class="badge ' + cls + '">' + esc(label) + '</span>' : '';
+  }
+  function resultBadge(r) { return r ? '<span class="badge ' + esc(r) + '">' + esc(r === 'Review' ? 'Needs decision' : r) + '</span>' : ''; }
+  /** Per-parameter badge: "No limit" when none is set, "Check" when the reading cannot be compared (e.g. "<100" vs ≤10). */
+  function paramBadge(r) {
+    if (!r.result || r.result === 'Info') return '';
+    if (r.result !== 'Review') return resultBadge(r.result);
+    return '<span class="badge Review">' + (r.limit === 'Not set' ? 'No limit' : 'Check') + '</span>';
+  }
+  function isOpen(s) { return s.status === 'Booked' || s.status === 'Results Entered'; }
+  function dueCell(s) {
+    var late = isOpen(s) && s.dueDate && s.dueDate < today();
+    return late ? '<span class="badge overdue">' + esc(fmtDate(s.dueDate)) + '</span>' : esc(fmtDate(s.dueDate));
+  }
+
+  function can(roles) {
+    if (!roles) return true;
+    var r = S.init.user.roles;
+    if (r.indexOf('Admin') >= 0) return true;
+    return roles.some(function (x) { return r.indexOf(x) >= 0; });
+  }
+  function L() { return S.init.lists; }
+  function typeByCode(code) { return L().sampleTypes.filter(function (t) { return t.code === code; })[0]; }
+  function locByCode(code) { return L().locations.filter(function (l) { return l.code === code; })[0]; }
+  function locOptions() { return L().locations.map(function (l) { return { value: l.code, label: l.name + ' (' + l.code + ')' }; }); }
+  function allLocOptions() { return L().allLocations.map(function (l) { return { value: l.code, label: l.name + ' (' + l.code + ')' }; }); }
+  function typeOptions() { return L().sampleTypes.map(function (t) { return { value: t.code, label: t.name }; }); }
+  function allTypeOptions() { return L().allSampleTypes.map(function (t) { return { value: t.code, label: t.name }; }); }
+  var loading = '<div class="panel empty">Loading…</div>';
+
+  function field(label, inner, opts) {
+    opts = opts || {};
+    return '<div class="field' + (opts.cls ? ' ' + opts.cls : '') + '"><label' + (opts.req ? ' class="req"' : '') + '>' + esc(label) + '</label>' + inner +
+      (opts.help ? '<div class="help">' + esc(opts.help) + '</div>' : '') + '</div>';
+  }
+
+  function downloadCsv(filename, rows) {
+    var csv = rows.map(function (r) {
+      return r.map(function (c) {
+        var s = c === null || c === undefined ? '' : String(c);
+        if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s;
+        if (/[",\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+        return s;
+      }).join(',');
+    }).join('\r\n');
+    var blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+
+  function printHtml(html) {
+    $('#print-area').innerHTML = html;
+    document.body.classList.add('print-report');
+    var done = function () { document.body.classList.remove('print-report'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    setTimeout(function () { window.print(); setTimeout(done, 1000); }, 50);
+  }
+
+  // ===================================================================== boot / auth
+  function boot() {
+    S.token = loadToken();
+    if (S.token) {
+      loadInit().catch(function () { renderLogin(); });
+    } else {
+      renderLogin();
+    }
+  }
+
+  function loadInit() {
+    return call('init').then(function (d) {
+      S.init = d;
+      if (d.user.mustChange) renderChangePassword(true);
+      else renderShell();
+    });
+  }
+
+  function renderLogin(message) {
+    S.init = null;
+    $('#app').innerHTML =
+      '<div class="login panel">' +
+      '<h2>DLF Sample Tool</h2><p class="muted">Sign in to book samples, enter results and view reports.</p>' +
+      (message ? '<div class="callout warn">' + esc(message) + '</div>' : '') +
+      '<form id="login-form">' +
+      field('Username', '<input type="text" id="lg-user" autocomplete="username" autocapitalize="none" required>') +
+      '<div style="height:10px"></div>' +
+      field('Password', '<input type="password" id="lg-pass" autocomplete="current-password" required>') +
+      '<div class="actions"><button class="btn primary" type="submit" id="lg-btn">Sign in</button></div>' +
+      '</form><p class="small muted">Forgotten your password? Ask an Admin to reset it.</p></div>';
+    $('#lg-user').focus();
+    $('#login-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var btn = $('#lg-btn');
+      run(btn, function () {
+        return call('login', { username: $('#lg-user').value, password: $('#lg-pass').value }).then(function (d) {
+          saveToken(d.token);
+          return loadInit();
+        });
+      });
+    });
+  }
+
+  function passwordForm(forced) {
+    return '<form id="pw-form">' +
+      (forced ? '<div class="callout warn">Please choose your own password before continuing.</div>' : '') +
+      '<div class="grid">' +
+      field('Current password', '<input type="password" id="pw-cur" autocomplete="current-password" required>', { req: true }) +
+      field('New password', '<input type="password" id="pw-new" autocomplete="new-password" required>', { req: true, help: 'At least 8 characters with letters and numbers.' }) +
+      field('Repeat new password', '<input type="password" id="pw-new2" autocomplete="new-password" required>', { req: true }) +
+      '</div><div class="actions"><button class="btn primary" type="submit" id="pw-btn">Change password</button></div></form>';
+  }
+
+  function bindPasswordForm(root, after) {
+    $('#pw-form', root).addEventListener('submit', function (e) {
+      e.preventDefault();
+      if ($('#pw-new', root).value !== $('#pw-new2', root).value) { toast('New passwords do not match.', 'error'); return; }
+      run($('#pw-btn', root), function () {
+        return call('changePassword', { current: $('#pw-cur', root).value, next: $('#pw-new', root).value }).then(function () {
+          toast('Password changed.', 'success');
+          after();
+        });
+      });
+    });
+  }
+
+  function renderChangePassword(forced) {
+    $('#app').innerHTML = '<div class="login panel" style="max-width:520px"><h2>Change password</h2>' + passwordForm(forced) +
+      '<div class="actions"><button class="btn" id="pw-out">Sign out</button></div></div>';
+    bindPasswordForm($('#app'), function () { loadInit(); });
+    $('#pw-out').addEventListener('click', logout);
+  }
+
+  function logout() {
+    var t = S.token;
+    saveToken(null);
+    if (t) google.script.run.api(t, 'logout', '{}');
+    renderLogin('You have signed out.');
+  }
+
+  // ===================================================================== shell
+  var VIEWS = [
+    { id: 'dashboard', label: 'Dashboard', roles: null, render: viewDashboard },
+    { id: 'booking', label: 'New Booking', roles: ['Booking'], render: viewBooking },
+    { id: 'samples', label: 'Samples', roles: null, render: viewSamples },
+    { id: 'results', label: 'Results Entry', roles: ['Analyst'], render: viewResults },
+    { id: 'review', label: 'Review', roles: ['Reviewer'], render: viewReview, when: function () { return S.init.settings.requireReview; } },
+    { id: 'reports', label: 'Reports', roles: null, render: viewReports },
+    { id: 'masters', label: 'Masters', roles: ['Admin'], render: viewMasters },
+    { id: 'users', label: 'Users', roles: ['Admin'], render: viewUsers },
+    { id: 'settings', label: 'Settings', roles: ['Admin'], render: viewSettings }
+  ];
+
+  function visibleViews() {
+    return VIEWS.filter(function (v) { return can(v.roles) && (!v.when || v.when()); });
+  }
+
+  function renderShell() {
+    var u = S.init.user;
+    $('#app').innerHTML =
+      '<div class="topbar no-print"><div><div class="title">' + esc(S.init.settings.labName) + '</div>' +
+      '<div class="sub">Sample booking, results &amp; reports</div></div><div class="spacer"></div>' +
+      '<span class="small who">' + esc(u.fullName) + ' · ' + esc(u.roles.join(', ')) + '</span>' +
+      '<button id="btn-pw" type="button">Password</button><button id="btn-out" type="button">Sign out</button></div>' +
+      '<nav class="nav no-print" id="nav"></nav><main id="main"></main>';
+    $('#btn-out').addEventListener('click', logout);
+    $('#btn-pw').addEventListener('click', function () {
+      var body = openModal('Change password', passwordForm(false));
+      bindPasswordForm(body, closeModal);
+    });
+    var views = visibleViews();
+    if (!views.some(function (v) { return v.id === S.view; })) S.view = 'dashboard';
+    go(S.view);
+  }
+
+  function go(viewId, state) {
+    var v = VIEWS.filter(function (x) { return x.id === viewId; })[0];
+    if (!v || !can(v.roles)) v = VIEWS[0];
+    S.view = v.id;
+    if (state) S.vs[v.id] = Object.assign({}, S.vs[v.id] || {}, state);
+    $('#nav').innerHTML = visibleViews().map(function (x) {
+      return '<button type="button" data-view="' + x.id + '" class="' + (x.id === v.id ? 'active' : '') + '">' + esc(x.label) + '</button>';
+    }).join('');
+    $$('#nav button').forEach(function (b) { b.addEventListener('click', function () { go(b.getAttribute('data-view')); }); });
+    var main = $('#main');
+    main.innerHTML = loading;
+    Promise.resolve().then(function () { return v.render(main, S.vs[v.id] = S.vs[v.id] || {}); }).catch(function (e) {
+      if (e && e.message === 'Session expired') return;
+      main.innerHTML = '<div class="panel"><div class="error-text">' + esc(e.message || e) + '</div></div>';
+    });
+  }
+
+  function refreshInit() {
+    return call('init').then(function (d) { S.init = d; });
+  }
+
+  // ===================================================================== dashboard
+  function viewDashboard(main) {
+    return call('dashboard').then(function (d) {
+      var card = function (label, value, cls, target) {
+        return '<div class="card ' + (cls || '') + (target ? ' click' : '') + '"' + (target ? ' data-go="' + esc(JSON.stringify(target)) + '"' : '') +
+          '><div class="k">' + esc(label) + '</div><div class="v">' + esc(value) + '</div></div>';
+      };
+      var t = d.today;
+      var review = S.init.settings.requireReview;
+      var byType = Object.keys(d.pendingByType);
+      main.innerHTML =
+        '<div class="panel-head"><h2>Today · ' + esc(fmtDate(t)) + '</h2></div>' +
+        '<div class="cards">' +
+        card('Booked today', d.bookedToday, '', { view: 'samples', state: { from: t, to: t, status: '', overdue: false } }) +
+        card('Awaiting results', d.pendingResults, '', can(['Analyst']) ? { view: 'results' } : { view: 'samples', state: { status: 'Booked', from: '', to: '', overdue: false } }) +
+        (review ? card('Awaiting review', d.awaitingReview, d.awaitingReview ? 'warn' : '', can(['Reviewer']) ? { view: 'review' } : null) : '') +
+        card('Overdue', d.overdue, d.overdue ? 'fail' : '', { view: 'samples', state: { overdue: true, status: '', from: '', to: '' } }) +
+        card('Due today', d.dueToday, d.dueToday ? 'warn' : '') +
+        card('Reported today', d.reportedToday, 'pass') +
+        '</div>' +
+        '<div class="panel-head"><h3>This month</h3></div><div class="cards">' +
+        card('Samples booked', d.monthBooked) + card('Pass', d.monthPass, 'pass') + card('Fail', d.monthFail, d.monthFail ? 'fail' : '') +
+        '</div>' +
+        '<div class="panel"><h3>Awaiting results by sample type</h3>' +
+        (byType.length ? '<div class="table-wrap"><table><thead><tr><th>Sample type</th><th class="num">Samples</th></tr></thead><tbody>' +
+          byType.map(function (k) { return '<tr><td>' + esc(k) + '</td><td class="num">' + d.pendingByType[k] + '</td></tr>'; }).join('') +
+          '</tbody></table></div>' : '<div class="empty">Nothing waiting.</div>') + '</div>';
+      $$('[data-go]', main).forEach(function (el) {
+        el.addEventListener('click', function () {
+          var g = JSON.parse(el.getAttribute('data-go'));
+          go(g.view, g.state);
+        });
+      });
+    });
+  }
+
+  // ===================================================================== new booking
+  function newLine(typeCode) {
+    var t = typeByCode(typeCode) || L().sampleTypes[0] || {};
+    return { typeCode: t.code || '', category: '', details: '', quantity: t.defaultQuantity || '', unit: t.defaultUnit || '', packaging: t.defaultPackaging || '', batchNo: '', mfgDate: '', expDate: '' };
+  }
+
+  function viewBooking(main, st) {
+    if (!st.header) {
+      st.header = { bookingDate: today(), locationCode: '', concernedPerson: '', mobile: '', collectedBy: '', remarks: '' };
+      st.lines = [newLine()];
+    }
+    if (!L().locations.length || !L().sampleTypes.length || !L().staff.length) {
+      main.innerHTML = '<div class="panel"><h2>New booking</h2><div class="callout warn">Before booking, an Admin must add at least one ' +
+        [!L().locations.length ? 'Location' : '', !L().sampleTypes.length ? 'Sample Type' : '', !L().staff.length ? 'Staff / Collector' : '']
+          .filter(String).join(', ') + ' in Masters.</div></div>';
+      return;
+    }
+    renderBookingForm(main, st);
+  }
+
+  function renderBookingForm(main, st) {
+    var h = st.header;
+    var minDate = addDays(today(), -(S.init.settings.maxBackdateDays || 0));
+    main.innerHTML =
+      '<form id="bk-form" novalidate><div class="panel"><div class="panel-head"><h2>New booking</h2>' +
+      '<span class="muted small">Sample codes are created when you save.</span></div>' +
+      '<div class="grid">' +
+      field('Booking date', '<input type="date" data-h="bookingDate" value="' + esc(h.bookingDate) + '" min="' + minDate + '" max="' + today() + '" required>', { req: true }) +
+      field('Location', '<select data-h="locationCode" required>' + options(locOptions(), h.locationCode, 'Choose location…') + '</select>', { req: true }) +
+      field('Concerned person', '<input type="text" data-h="concernedPerson" maxlength="80" value="' + esc(h.concernedPerson) + '" required>', { req: true }) +
+      field('Mobile', '<input type="text" data-h="mobile" inputmode="numeric" maxlength="14" value="' + esc(h.mobile) + '" placeholder="10-digit mobile">') +
+      field('Collected by', '<select data-h="collectedBy" required>' + options(L().staff.map(function (s) { return s.name; }), h.collectedBy, 'Choose…') + '</select>', { req: true }) +
+      field('Remarks', '<input type="text" data-h="remarks" maxlength="300" value="' + esc(h.remarks) + '">') +
+      '</div></div>' +
+      '<div class="panel"><div class="panel-head"><h3>Samples (<span id="bk-count">' + st.lines.length + '</span>)</h3></div>' +
+      '<div id="bk-lines"></div>' +
+      '<div class="actions"><button type="button" class="btn" id="bk-add">+ Add sample</button></div></div>' +
+      '<div class="actions"><button type="submit" class="btn primary" id="bk-save">Save booking</button>' +
+      '<button type="button" class="btn" id="bk-clear">Clear form</button></div></form>';
+
+    $$('[data-h]', main).forEach(function (el) {
+      el.addEventListener('change', function () {
+        var k = el.getAttribute('data-h');
+        h[k] = el.value;
+        if (k === 'locationCode') {
+          var loc = locByCode(el.value);
+          if (loc && (!h.concernedPerson || h._autoPerson === h.concernedPerson)) { h.concernedPerson = loc.contactPerson; h._autoPerson = loc.contactPerson; $('[data-h=concernedPerson]', main).value = loc.contactPerson; }
+          if (loc && (!h.mobile || h._autoMobile === h.mobile)) { h.mobile = loc.contactMobile; h._autoMobile = loc.contactMobile; $('[data-h=mobile]', main).value = loc.contactMobile; }
+        }
+      });
+    });
+    renderLines(main, st);
+    $('#bk-add', main).addEventListener('click', function () {
+      var last = st.lines[st.lines.length - 1];
+      st.lines.push(newLine(last ? last.typeCode : ''));
+      renderLines(main, st);
+      var cards = $$('.line-card', main);
+      var d = $('[data-f=details]', cards[cards.length - 1]);
+      if (d) d.focus();
+    });
+    $('#bk-clear', main).addEventListener('click', function () {
+      if (!confirm('Clear the whole form?')) return;
+      st.header = null;
+      viewBooking(main, st);
+    });
+    $('#bk-form', main).addEventListener('submit', function (e) {
+      e.preventDefault();
+      submitBooking(main, st);
+    });
+  }
+
+  function renderLines(main, st) {
+    var box = $('#bk-lines', main);
+    box.innerHTML = st.lines.map(function (ln, i) {
+      var t = typeByCode(ln.typeCode) || {};
+      var cats = L().categories[ln.typeCode] || [];
+      return '<div class="line-card" data-i="' + i + '"><div class="line-head"><span class="n">Sample ' + (i + 1) + '</span>' +
+        '<button type="button" class="btn small" data-act="dup">Duplicate</button>' +
+        (st.lines.length > 1 ? '<button type="button" class="btn small danger" data-act="del">Remove</button>' : '') + '</div>' +
+        '<div class="grid">' +
+        field('Sample type', '<select data-f="typeCode">' + options(typeOptions(), ln.typeCode) + '</select>', { req: true }) +
+        (cats.length ? field('Category', '<select data-f="category">' + options(cats, ln.category, 'Choose…') + '</select>', { req: true }) : '') +
+        field('Sample details', '<input type="text" data-f="details" maxlength="200" value="' + esc(ln.details) + '" placeholder="e.g. Dal Tadka / Hand swab – name, emp ID">', { req: true, cls: 'wide' }) +
+        field('Quantity', '<div style="display:flex;gap:6px"><input type="number" data-f="quantity" min="0" step="any" value="' + esc(ln.quantity) + '" style="flex:1">' +
+          '<select data-f="unit" style="width:90px">' + options(L().units, ln.unit, '—') + '</select></div>', { req: true }) +
+        field('Packaging', '<select data-f="packaging">' + options(L().packaging, ln.packaging, 'Choose…') + '</select>', { req: true }) +
+        (t.batchDetails ?
+          field('Batch No.', '<input type="text" data-f="batchNo" maxlength="60" value="' + esc(ln.batchNo) + '">') +
+          field('Mfg. date', '<input type="date" data-f="mfgDate" value="' + esc(ln.mfgDate) + '">') +
+          field('Exp. date', '<input type="date" data-f="expDate" value="' + esc(ln.expDate) + '">') : '') +
+        '</div></div>';
+    }).join('');
+    $('#bk-count', main).textContent = st.lines.length;
+    $$('.line-card', box).forEach(function (card) {
+      var i = +card.getAttribute('data-i');
+      $$('[data-f]', card).forEach(function (el) {
+        el.addEventListener('change', function () {
+          var k = el.getAttribute('data-f');
+          st.lines[i][k] = el.value;
+          if (k === 'typeCode') {
+            var keep = st.lines[i].details;
+            st.lines[i] = newLine(el.value);
+            st.lines[i].details = keep;
+            renderLines(main, st);
+          }
+        });
+        el.addEventListener('input', function () { st.lines[i][el.getAttribute('data-f')] = el.value; });
+      });
+      var dup = $('[data-act=dup]', card);
+      dup.addEventListener('click', function () {
+        var copy = Object.assign({}, st.lines[i]);
+        st.lines.splice(i + 1, 0, copy);
+        renderLines(main, st);
+      });
+      var del = $('[data-act=del]', card);
+      if (del) del.addEventListener('click', function () { st.lines.splice(i, 1); renderLines(main, st); });
+    });
+  }
+
+  function submitBooking(main, st) {
+    var h = st.header;
+    var missing = [];
+    if (!h.bookingDate) missing.push('booking date');
+    if (!h.locationCode) missing.push('location');
+    if (!String(h.concernedPerson || '').trim()) missing.push('concerned person');
+    if (!h.collectedBy) missing.push('collected by');
+    st.lines.forEach(function (ln, i) {
+      if (!String(ln.details || '').trim()) missing.push('details of sample ' + (i + 1));
+      if ((L().categories[ln.typeCode] || []).length && !ln.category) missing.push('category of sample ' + (i + 1));
+    });
+    if (missing.length) { toast('Please fill: ' + missing.join(', ') + '.', 'error'); return; }
+    var btn = $('#bk-save', main);
+    run(btn, function () {
+      return call('createBooking', {
+        bookingDate: h.bookingDate, locationCode: h.locationCode, concernedPerson: h.concernedPerson, mobile: h.mobile,
+        collectedBy: h.collectedBy, remarks: h.remarks, lines: st.lines
+      }).then(function (res) { showBookingDone(main, st, res); });
+    });
+  }
+
+  function bookingSlipHtml(st, res) {
+    var h = st.header, loc = locByCode(h.locationCode) || {};
+    return '<div class="report"><h1>' + esc(S.init.settings.labName) + '</h1><h2>Sample booking slip — ' + esc(res.bookingId) + '</h2>' +
+      '<div class="meta"><div><b>Location:</b> ' + esc(loc.name || '') + ' (' + esc(h.locationCode) + ')</div><div><b>Company:</b> ' + esc(loc.company || '') + '</div>' +
+      '<div><b>Booking date:</b> ' + esc(fmtDate(h.bookingDate)) + '</div><div><b>Collected by:</b> ' + esc(h.collectedBy) + '</div>' +
+      '<div><b>Concerned person:</b> ' + esc(h.concernedPerson) + '</div><div><b>Mobile:</b> ' + esc(h.mobile) + '</div></div>' +
+      '<table><thead><tr><th>#</th><th>Sample code</th><th>Type</th><th>Details</th><th>Qty</th><th>Packaging</th></tr></thead><tbody>' +
+      res.codes.map(function (c, i) {
+        var ln = st.lines[i], t = typeByCode(ln.typeCode) || {};
+        return '<tr><td>' + (i + 1) + '</td><td class="mono">' + esc(c) + '</td><td>' + esc(t.name) + (ln.category ? ' – ' + esc(ln.category) : '') + '</td><td>' +
+          esc(ln.details) + '</td><td>' + esc(ln.quantity + ' ' + ln.unit) + '</td><td>' + esc(ln.packaging) + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      '<div class="sign"><div>Collected by: ____________________</div><div>Received at lab: ____________________</div></div></div>';
+  }
+
+  function showBookingDone(main, st, res) {
+    toast('Booking ' + res.bookingId + ' saved with ' + res.codes.length + ' sample(s).', 'success');
+    var slip = bookingSlipHtml(st, res);
+    main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Booking saved · ' + esc(res.bookingId) + '</h2></div>' +
+      '<div class="callout">Write these codes on the sample containers.</div>' + slip +
+      '<div class="actions"><button class="btn primary" id="bd-print">Print booking slip</button>' +
+      '<button class="btn" id="bd-more">Book more at this location</button><button class="btn" id="bd-new">New booking</button></div></div>';
+    $('#bd-print', main).addEventListener('click', function () { printHtml(slip); });
+    $('#bd-more', main).addEventListener('click', function () {
+      st.lines = [newLine(st.lines[st.lines.length - 1].typeCode)];
+      renderBookingForm(main, st);
+    });
+    $('#bd-new', main).addEventListener('click', function () { st.header = null; viewBooking(main, st); });
+  }
+
+  // ===================================================================== samples register
+  var STATUSES = ['Booked', 'Results Entered', 'Reported', 'Rejected'];
+
+  function viewSamples(main, st) {
+    if (st.from === undefined) { st.from = addDays(today(), -30); st.to = today(); }
+    main.innerHTML =
+      '<div class="panel no-print"><div class="panel-head"><h2>Samples</h2></div><form id="sm-form" class="grid">' +
+      field('Booked from', '<input type="date" name="from" value="' + esc(st.from || '') + '">') +
+      field('Booked to', '<input type="date" name="to" value="' + esc(st.to || '') + '">') +
+      field('Location', '<select name="locationCode">' + options(allLocOptions(), st.locationCode, 'All') + '</select>') +
+      field('Sample type', '<select name="typeCode">' + options(allTypeOptions(), st.typeCode, 'All') + '</select>') +
+      field('Status', '<select name="status">' + options(STATUSES.map(function (s) { return { value: s, label: s === 'Booked' ? 'Awaiting results' : s === 'Results Entered' ? 'Awaiting review' : s }; }), st.status, 'All') + '</select>') +
+      field('Result', '<select name="result">' + options(['Pass', 'Fail'], st.result, 'All') + '</select>') +
+      field('Search', '<input type="text" name="q" value="' + esc(st.q || '') + '" placeholder="Code, details, booking ID…">') +
+      field('Only overdue', '<label class="check"><input type="checkbox" name="overdue"' + (st.overdue ? ' checked' : '') + '> Past due date, not reported</label>') +
+      '</form><div class="actions"><button class="btn primary" id="sm-go">Search</button><button class="btn" id="sm-csv">Export CSV</button></div></div>' +
+      '<div id="sm-out">' + loading + '</div>';
+    var form = $('#sm-form', main);
+    var read = function () {
+      ['from', 'to', 'locationCode', 'typeCode', 'status', 'result', 'q'].forEach(function (k) { st[k] = form.elements[k].value; });
+      st.overdue = form.elements.overdue.checked;
+    };
+    var search = function (btn) {
+      read();
+      return run(btn, function () {
+        return call('register', st).then(function (d) { st.data = d; renderSampleTable($('#sm-out', main), d); });
+      });
+    };
+    $('#sm-go', main).addEventListener('click', function () { search(this); });
+    form.addEventListener('submit', function (e) { e.preventDefault(); search($('#sm-go', main)); });
+    $('#sm-csv', main).addEventListener('click', function () {
+      if (!st.data) return;
+      var d = st.data;
+      var head = ['Sample Code', 'Booking ID', 'Booking Date', 'Location Code', 'Location', 'Company', 'Sample Type', 'Category', 'Details', 'Quantity', 'Unit',
+        'Packaging', 'Batch No', 'Mfg Date', 'Exp Date', 'Concerned Person', 'Mobile', 'Collected By', 'Due Date', 'Status', 'Auto Result', 'Final Result',
+        'Override Reason', 'Reporting Date', 'Reject Reason'];
+      d.params.forEach(function (p) { head.push(p.name); });
+      var rows = [head].concat(d.rows.map(function (s) {
+        var r = [s.code, s.bookingId, s.bookingDate, s.locationCode, s.locationName, s.company, s.typeName, s.category, s.details, s.quantity, s.unit,
+          s.packaging, s.batchNo, s.mfgDate, s.expDate, s.concernedPerson, s.mobile, s.collectedBy, s.dueDate, s.status, s.autoResult, s.finalResult,
+          s.overrideReason, s.reportingDate, s.rejectReason];
+        d.params.forEach(function (p) { r.push(s.values[p.code] ? s.values[p.code].display : ''); });
+        return r;
+      }));
+      downloadCsv('samples_' + (st.from || 'all') + '_' + (st.to || 'all') + '.csv', rows);
+    });
+    search($('#sm-go', main));
+  }
+
+  function renderSampleTable(box, d) {
+    if (!d.rows.length) { box.innerHTML = '<div class="panel empty">No samples match these filters.</div>'; return; }
+    box.innerHTML = '<div class="panel"><div class="muted small" style="margin-bottom:8px">Showing ' + d.rows.length + (d.total > d.rows.length ? ' of ' + d.total : '') + ' sample(s). Click a row for details.</div>' +
+      '<div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Booked</th><th>Location</th><th>Type</th><th>Details</th><th>Status</th><th>Result</th><th>Due</th>' +
+      d.params.map(function (p) { return '<th>' + esc(p.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      d.rows.map(function (s) {
+        return '<tr class="clickable" data-code="' + esc(s.code) + '"><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) +
+          '</td><td>' + esc(s.locationName) + '</td><td>' + esc(s.typeName) + '</td><td>' + esc(s.category ? s.category + ' – ' : '') + esc(s.details) + '</td><td>' +
+          statusBadge(s.status) + '</td><td>' + resultBadge(s.finalResult) + '</td><td class="nowrap">' + dueCell(s) + '</td>' +
+          d.params.map(function (p) {
+            var v = s.values[p.code];
+            return '<td class="nowrap">' + (v ? esc(v.display) + (v.result === 'Fail' ? ' <span class="badge Fail">✕</span>' : '') : '') + '</td>';
+          }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div></div>';
+    $$('tr[data-code]', box).forEach(function (tr) {
+      tr.addEventListener('click', function () { openSample(tr.getAttribute('data-code')); });
+    });
+  }
+
+  function openSample(code, onChange) {
+    var body = openModal('Sample ' + code, loading);
+    call('getSample', { code: code }).then(function (d) {
+      var s = d.sample;
+      var kv = function (k, v) { return '<div>' + esc(k) + '</div><div>' + (v || '<span class="muted">—</span>') + '</div>'; };
+      var html = '<div class="kv">' +
+        kv('Status', statusBadge(s.status) + ' ' + resultBadge(s.finalResult)) +
+        kv('Booking', esc(s.bookingId) + ' · ' + esc(fmtDate(s.bookingDate))) +
+        kv('Location', esc(s.locationName) + ' (' + esc(s.locationCode) + ')' + (s.company ? '<br><span class="muted small">' + esc(s.company) + '</span>' : '')) +
+        kv('Sample', esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + '<br>' + esc(s.details)) +
+        kv('Quantity / packaging', esc(s.quantity + ' ' + s.unit) + ' · ' + esc(s.packaging)) +
+        (s.batchNo || s.mfgDate || s.expDate ? kv('Batch / Mfg / Exp', esc([s.batchNo, fmtDate(s.mfgDate), fmtDate(s.expDate)].filter(String).join(' · '))) : '') +
+        kv('Concerned person', esc(s.concernedPerson) + (s.mobile ? ' · ' + esc(s.mobile) : '')) +
+        kv('Collected by', esc(s.collectedBy)) +
+        kv('Due date', dueCell(s)) +
+        (s.bookingRemarks ? kv('Booking remarks', esc(s.bookingRemarks)) : '') +
+        (s.reportingDate ? kv('Reported', esc(fmtDate(s.reportingDate)) + ' by ' + esc(s.reviewedBy)) : '') +
+        (s.overrideReason ? kv('Result changed because', esc(s.overrideReason)) : '') +
+        (s.reviewNote ? kv('Review note', esc(s.reviewNote)) : '') +
+        (s.rejectReason ? kv('Rejected because', esc(s.rejectReason)) : '') +
+        (s.resultRemarks ? kv('Result remarks', esc(s.resultRemarks)) : '') +
+        '</div>';
+      if (d.results.length) {
+        html += '<h4 style="margin-top:16px">Results' + (s.autoResult ? ' · auto ' + resultBadge(s.autoResult) : '') + '</h4><div class="table-wrap"><table><thead><tr><th>Parameter</th><th>Result</th><th>Unit</th><th>Limit</th><th></th></tr></thead><tbody>' +
+          d.results.map(function (r) {
+            return '<tr><td>' + esc(r.paramName) + '</td><td>' + esc(r.display) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.limit) + '</td><td>' + paramBadge(r) + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+      }
+      var acts = [];
+      if (s.status === 'Booked' && can(['Booking'])) acts.push('<button class="btn" data-a="edit">Edit booking</button>');
+      if (isOpen(s) && can(['Booking', 'Analyst', 'Reviewer'])) acts.push('<button class="btn danger" data-a="reject">Reject sample</button>');
+      if ((s.status === 'Reported' || s.status === 'Rejected') && can(['Admin'])) acts.push('<button class="btn" data-a="reopen">Reopen</button>');
+      if (s.status !== 'Rejected') acts.push('<button class="btn" data-a="report">Test report (booking)</button>');
+      html += '<div class="actions">' + acts.join('') + '</div>';
+      if (d.audit.length) {
+        html += '<details style="margin-top:12px"><summary class="muted">History (' + d.audit.length + ')</summary><div class="table-wrap" style="margin-top:8px"><table><tbody>' +
+          d.audit.map(function (a) { return '<tr><td class="nowrap small">' + esc(fmtDate(a.at)) + '</td><td class="small">' + esc(a.user) + '</td><td class="small"><b>' + esc(a.action) + '</b> ' + esc(a.details) + '</td></tr>'; }).join('') +
+          '</tbody></table></div></details>';
+      }
+      body.innerHTML = html;
+      var done = function (msg) { toast(msg, 'success'); closeModal(); if (onChange) onChange(); else if (S.view === 'samples') go('samples'); };
+      var b;
+      if ((b = $('[data-a=edit]', body))) b.addEventListener('click', function () { editSample(s, done); });
+      if ((b = $('[data-a=reject]', body))) b.addEventListener('click', function () { rejectSample(s, done); });
+      if ((b = $('[data-a=reopen]', body))) b.addEventListener('click', function () { reopenSample(s, done); });
+      if ((b = $('[data-a=report]', body))) b.addEventListener('click', function () { closeModal(); go('reports', { tab: 'report', bookingId: s.bookingId, auto: true }); });
+    }).catch(function (e) { body.innerHTML = '<div class="error-text">' + esc(e.message) + '</div>'; });
+  }
+
+  function editSample(s, done) {
+    var t = typeByCode(s.typeCode) || { batchDetails: !!(s.batchNo || s.mfgDate) };
+    var cats = L().categories[s.typeCode] || [];
+    var body = openModal('Edit ' + s.code,
+      '<form id="ed-form"><div class="callout small">Location, sample type and date cannot be changed (they are part of the code). To change them, reject this sample and book again.</div><div class="grid">' +
+      (cats.length ? field('Category', '<select name="category">' + options(cats, s.category, 'Choose…') + '</select>', { req: true }) : '') +
+      field('Sample details', '<input type="text" name="details" maxlength="200" value="' + esc(s.details) + '">', { req: true }) +
+      field('Quantity', '<input type="number" name="quantity" min="0" step="any" value="' + esc(s.quantity) + '">', { req: true }) +
+      field('Unit', '<select name="unit">' + options(L().units, s.unit) + '</select>', { req: true }) +
+      field('Packaging', '<select name="packaging">' + options(L().packaging, s.packaging) + '</select>', { req: true }) +
+      (t.batchDetails ? field('Batch No.', '<input type="text" name="batchNo" value="' + esc(s.batchNo) + '">') +
+        field('Mfg. date', '<input type="date" name="mfgDate" value="' + esc(s.mfgDate) + '">') +
+        field('Exp. date', '<input type="date" name="expDate" value="' + esc(s.expDate) + '">') : '') +
+      field('Concerned person', '<input type="text" name="concernedPerson" value="' + esc(s.concernedPerson) + '">', { req: true }) +
+      field('Mobile', '<input type="text" name="mobile" value="' + esc(s.mobile) + '">') +
+      field('Collected by', '<select name="collectedBy">' + options(L().staff.map(function (x) { return x.name; }), s.collectedBy, 'Choose…') + '</select>', { req: true }) +
+      field('Booking remarks', '<input type="text" name="bookingRemarks" value="' + esc(s.bookingRemarks) + '">') +
+      '</div><div class="actions"><button class="btn primary" type="submit" id="ed-save">Save changes</button></div></form>');
+    $('#ed-form', body).addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = e.target.elements, p = { code: s.code };
+      ['category', 'details', 'quantity', 'unit', 'packaging', 'batchNo', 'mfgDate', 'expDate', 'concernedPerson', 'mobile', 'collectedBy', 'bookingRemarks']
+        .forEach(function (k) { p[k] = f[k] ? f[k].value : ''; });
+      run($('#ed-save', body), function () { return call('updateSample', p).then(function (r) { done(r.changed ? 'Booking updated.' : 'No changes.'); }); });
+    });
+  }
+
+  function rejectSample(s, done) {
+    var body = openModal('Reject ' + s.code,
+      '<form id="rj-form"><div class="grid">' + field('Reason', '<select name="reason">' + options(L().rejectReasons, '', 'Choose…') + '</select>', { req: true }) +
+      field('Note', '<input type="text" name="note" maxlength="200">', { help: 'Required when the reason is "Other".' }) +
+      '</div><div class="actions"><button class="btn danger" type="submit" id="rj-save">Reject sample</button></div></form>');
+    $('#rj-form', body).addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = e.target.elements;
+      run($('#rj-save', body), function () { return call('rejectSample', { code: s.code, reason: f.reason.value, note: f.note.value }).then(function () { done('Sample rejected.'); }); });
+    });
+  }
+
+  function reopenSample(s, done) {
+    var body = openModal('Reopen ' + s.code,
+      '<form id="ro-form"><p class="muted">Reopening removes the final result so it can be corrected and approved again. The previous result stays in the history.</p>' +
+      field('Reason', '<input type="text" name="reason" maxlength="300">', { req: true }) +
+      '<div class="actions"><button class="btn primary" type="submit" id="ro-save">Reopen</button></div></form>');
+    $('#ro-form', body).addEventListener('submit', function (e) {
+      e.preventDefault();
+      run($('#ro-save', body), function () { return call('reopen', { code: s.code, reason: e.target.elements.reason.value }).then(function () { done('Sample reopened.'); }); });
+    });
+  }
+
+  // ===================================================================== results entry
+  var EXPONENTS = ['', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
+  function resultInput(spec, val) {
+    val = val || {};
+    if (spec.resultType === 'Qualitative') {
+      return '<select class="t" data-param="' + esc(spec.paramCode) + '" data-kind="text">' + options(spec.options, val.text, '—') + '</select>';
+    }
+    return '<div class="res-input" data-param="' + esc(spec.paramCode) + '" data-kind="num">' +
+      '<select class="q" title="Qualifier">' + options([{ value: '=', label: '=' }, { value: '<', label: '<' }, { value: '>', label: '>' }], val.q || '=') + '</select>' +
+      '<input class="v" type="text" inputmode="decimal" value="' + esc(val.v === undefined ? '' : val.v) + '" placeholder="value">' +
+      '<span class="x">×10^</span><select class="e" title="Power of ten">' + options(EXPONENTS.map(function (x) { return { value: x, label: x || '—' }; }), val.e === '0' ? '' : (val.e || '')) + '</select></div>';
+  }
+
+  function readResultInputs(tr) {
+    var values = {}, any = false;
+    $$('[data-param]', tr).forEach(function (el) {
+      var p = el.getAttribute('data-param');
+      if (el.getAttribute('data-kind') === 'text') {
+        if (el.value) { values[p] = { text: el.value }; any = true; }
+      } else {
+        var v = $('.v', el).value.trim();
+        if (v) { values[p] = { q: $('.q', el).value, v: v, e: $('.e', el).value }; any = true; }
+      }
+    });
+    return { values: values, any: any };
+  }
+
+  function viewResults(main, st) {
+    if (!st.typeCode && L().sampleTypes.length) st.typeCode = L().sampleTypes[0].code;
+    main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Results entry</h2></div><div id="rs-tabs" class="tabs"></div>' +
+      '<div class="grid">' +
+      field('Location', '<select id="rs-loc">' + options(locOptions(), st.locationCode, 'All') + '</select>') +
+      field('Booked from', '<input type="date" id="rs-from" value="' + esc(st.from || '') + '">') +
+      field('Booked to', '<input type="date" id="rs-to" value="' + esc(st.to || '') + '">') +
+      (S.init.settings.requireReview ? field('Corrections', '<label class="check"><input type="checkbox" id="rs-inc"' + (st.includeEntered ? ' checked' : '') + '> Also show results awaiting review</label>') : '') +
+      '</div></div><div id="rs-out">' + loading + '</div>';
+    var reload = function () {
+      st.locationCode = $('#rs-loc', main).value;
+      st.from = $('#rs-from', main).value;
+      st.to = $('#rs-to', main).value;
+      st.includeEntered = $('#rs-inc', main) ? $('#rs-inc', main).checked : false;
+      $('#rs-out', main).innerHTML = loading;
+      return call('pendingResults', st).then(function (d) { renderResultsTabs(main, st, d); renderResultsGrid(main, st, d); })
+        .catch(function (e) { $('#rs-out', main).innerHTML = '<div class="panel error-text">' + esc(e.message) + '</div>'; });
+    };
+    st.reload = reload;
+    ['#rs-loc', '#rs-from', '#rs-to', '#rs-inc'].forEach(function (id) { var el = $(id, main); if (el) el.addEventListener('change', reload); });
+    return reload();
+  }
+
+  function renderResultsTabs(main, st, d) {
+    $('#rs-tabs', main).innerHTML = L().sampleTypes.map(function (t) {
+      var c = d.counts[t.code] || { booked: 0, entered: 0 };
+      return '<button type="button" data-t="' + esc(t.code) + '" class="' + (t.code === st.typeCode ? 'active' : '') + '">' + esc(t.name) + ' · ' + c.booked + '</button>';
+    }).join('');
+    $$('#rs-tabs button', main).forEach(function (b) {
+      b.addEventListener('click', function () { st.typeCode = b.getAttribute('data-t'); st.reload(); });
+    });
+  }
+
+  function renderResultsGrid(main, st, d) {
+    var out = $('#rs-out', main);
+    var review = S.init.settings.requireReview;
+    if (!d.specs.length) { out.innerHTML = '<div class="panel callout warn">No parameters are set up for this sample type. An Admin can add them in Masters → Parameters &amp; Limits.</div>'; return; }
+    if (!d.rows.length) { out.innerHTML = '<div class="panel empty">No samples are waiting for results here.</div>'; return; }
+    var head = '<tr><th>Sample</th>' + d.specs.map(function (sp) {
+      return '<th>' + esc(sp.paramName) + '<div class="small muted" style="font-weight:400">' + esc([sp.unit, 'limit: ' + sp.limitText].filter(String).join(' · ')) + (sp.mandatory ? '' : ' · optional') + '</div></th>';
+    }).join('') + '<th>Remarks</th>' + (review ? '' : '<th>Final result</th>') + '</tr>';
+    out.innerHTML = '<div class="panel"><div class="actions" style="margin-top:0;margin-bottom:10px"><button class="btn primary" id="rs-save">Save filled rows</button>' +
+      '<span class="muted small">Only rows with at least one value are saved. ' + (review ? 'Saved results go to the reviewer.' : 'Saved results are reported immediately.') + '</span></div>' +
+      '<div class="table-wrap"><table><thead>' + head + '</thead><tbody>' +
+      d.rows.map(function (s) {
+        return '<tr data-code="' + esc(s.code) + '"><td style="min-width:220px"><div class="mono">' + esc(s.code) + '</div><div>' + esc(s.category ? s.category + ' – ' : '') + esc(s.details) + '</div>' +
+          '<div class="small muted">' + esc(s.locationName) + ' · booked ' + esc(fmtDate(s.bookingDate)) + ' · due ' + dueCell(s) + '</div>' +
+          (s.status === 'Results Entered' ? '<div>' + statusBadge(s.status) + '</div>' : '') +
+          (s.reviewNote ? '<div class="note">Reviewer: ' + esc(s.reviewNote) + '</div>' : '') + '<div class="row-msg"></div></td>' +
+          d.specs.map(function (sp) { return '<td>' + resultInput(sp, s.values[sp.paramCode]) + '</td>'; }).join('') +
+          '<td><input type="text" class="rm" maxlength="300" value="' + esc(s.resultRemarks || '') + '" style="min-width:140px"></td>' +
+          (review ? '' : '<td><select class="fr">' + options(['Pass', 'Fail'], '', 'Auto') + '</select><input type="text" class="or" placeholder="Reason if changed" style="margin-top:4px;min-width:140px"></td>') +
+          '</tr>';
+      }).join('') + '</tbody></table></div></div>';
+    $('#rs-save', out).addEventListener('click', function () {
+      var items = [], rowsByCode = {};
+      $$('tbody tr[data-code]', out).forEach(function (tr) {
+        if (tr.classList.contains('busy')) return;
+        var r = readResultInputs(tr);
+        if (!r.any) return;
+        var code = tr.getAttribute('data-code');
+        rowsByCode[code] = tr;
+        var item = { code: code, values: r.values, remarks: $('.rm', tr).value };
+        if (!review) { item.finalResult = $('.fr', tr).value; item.overrideReason = $('.or', tr).value; }
+        items.push(item);
+      });
+      if (!items.length) { toast('Enter results in at least one row first.', 'error'); return; }
+      run(this, function () {
+        return call('saveResults', { items: items }).then(function (res) {
+          res.saved.forEach(function (x) {
+            var tr = rowsByCode[x.code];
+            tr.classList.add('busy');
+            var msg = $('.row-msg', tr);
+            msg.className = 'row-msg ok';
+            msg.innerHTML = '✓ Saved · auto ' + resultBadge(x.auto) + (x.finalResult ? ' · final ' + resultBadge(x.finalResult) : '');
+          });
+          res.failed.forEach(function (x) {
+            var tr = rowsByCode[x.code];
+            if (!tr) return;
+            var msg = $('.row-msg', tr);
+            msg.className = 'row-msg err';
+            msg.textContent = x.errors.join('\n');
+          });
+          toast(res.saved.length + ' saved' + (res.failed.length ? ', ' + res.failed.length + ' need fixing' : '') + '.', res.failed.length ? 'error' : 'success');
+        });
+      });
+    });
+  }
+
+  // ===================================================================== review
+  function viewReview(main, st) {
+    main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Review &amp; approve</h2></div><div class="grid">' +
+      field('Sample type', '<select id="rv-type">' + options(typeOptions(), st.typeCode, 'All') + '</select>') +
+      field('Location', '<select id="rv-loc">' + options(locOptions(), st.locationCode, 'All') + '</select>') +
+      '</div></div><div id="rv-out">' + loading + '</div>';
+    var reload = function () {
+      st.typeCode = $('#rv-type', main).value;
+      st.locationCode = $('#rv-loc', main).value;
+      return call('pendingReview', st).then(function (d) { renderReview(main, st, d); });
+    };
+    $('#rv-type', main).addEventListener('change', reload);
+    $('#rv-loc', main).addEventListener('change', reload);
+    st.reload = reload;
+    return reload();
+  }
+
+  function renderReview(main, st, d) {
+    var out = $('#rv-out', main);
+    if (!d.rows.length) { out.innerHTML = '<div class="panel empty">Nothing is waiting for review.</div>'; return; }
+    out.innerHTML = '<div class="panel"><div class="actions" style="margin-top:0;margin-bottom:10px">' +
+      '<label class="check"><input type="checkbox" id="rv-all"> Select all</label><button class="btn primary" id="rv-approve">Approve selected</button>' +
+      '<span class="muted small">"Needs decision" means no limit is set for at least one parameter — choose Pass or Fail yourself.</span></div>' +
+      '<div class="table-wrap"><table><thead><tr><th></th><th>Sample</th><th>Results</th><th>Auto</th><th>Final result</th><th></th></tr></thead><tbody>' +
+      d.rows.map(function (s) {
+        var decisive = s.autoResult === 'Pass' || s.autoResult === 'Fail';
+        return '<tr data-code="' + esc(s.code) + '" data-auto="' + esc(s.autoResult) + '"><td><input type="checkbox" class="sel"></td>' +
+          '<td style="min-width:220px"><div class="mono">' + esc(s.code) + '</div><div>' + esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + ': ' + esc(s.details) + '</div>' +
+          '<div class="small muted">' + esc(s.locationName) + ' · booked ' + esc(fmtDate(s.bookingDate)) + ' · by ' + esc(s.resultsBy) + '</div>' +
+          (s.resultRemarks ? '<div class="small">Remarks: ' + esc(s.resultRemarks) + '</div>' : '') + '<div class="row-msg"></div></td>' +
+          '<td>' + s.results.map(function (r) {
+            return '<div class="nowrap">' + esc(r.paramName) + ': <b>' + esc(r.display) + '</b> ' + esc(r.unit) + ' <span class="small muted">(' + esc(r.limit) + ')</span> ' + paramBadge(r) + '</div>';
+          }).join('') + '</td>' +
+          '<td>' + resultBadge(s.autoResult) + '</td>' +
+          '<td><select class="fr">' + options(['Pass', 'Fail'], decisive ? s.autoResult : '', 'Choose…') + '</select>' +
+          '<input type="text" class="or" placeholder="Reason (if changed)" maxlength="200" style="margin-top:4px;min-width:150px"></td>' +
+          '<td><button class="btn small" data-a="back">Send back</button></td></tr>';
+      }).join('') + '</tbody></table></div></div>';
+    $('#rv-all', out).addEventListener('change', function () { var c = this.checked; $$('.sel', out).forEach(function (x) { x.checked = c; }); });
+    $$('[data-a=back]', out).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var code = b.closest('tr').getAttribute('data-code');
+        var body = openModal('Send back ' + code, '<form id="sb-form">' + field('Note for the analyst', '<input type="text" name="note" maxlength="300">', { req: true }) +
+          '<div class="actions"><button class="btn primary" type="submit" id="sb-save">Send back</button></div></form>');
+        $('#sb-form', body).addEventListener('submit', function (e) {
+          e.preventDefault();
+          run($('#sb-save', body), function () {
+            return call('sendBack', { code: code, note: e.target.elements.note.value }).then(function () { closeModal(); toast('Sent back to analyst.', 'success'); st.reload(); });
+          });
+        });
+      });
+    });
+    $('#rv-approve', out).addEventListener('click', function () {
+      var items = [], rows = {};
+      $$('tbody tr[data-code]', out).forEach(function (tr) {
+        if (!$('.sel', tr).checked) return;
+        var code = tr.getAttribute('data-code');
+        rows[code] = tr;
+        items.push({ code: code, finalResult: $('.fr', tr).value, overrideReason: $('.or', tr).value });
+      });
+      if (!items.length) { toast('Tick the samples to approve.', 'error'); return; }
+      run(this, function () {
+        return call('approve', { items: items }).then(function (res) {
+          res.approved.forEach(function (c) { rows[c].remove(); });
+          res.failed.forEach(function (f) { var tr = rows[f.code]; if (tr) { var m = $('.row-msg', tr); m.className = 'row-msg err'; m.textContent = f.error; } });
+          toast(res.approved.length + ' approved' + (res.failed.length ? ', ' + res.failed.length + ' need attention' : '') + '.', res.failed.length ? 'error' : 'success');
+          if (!$$('tbody tr[data-code]', out).length) out.innerHTML = '<div class="panel empty">Nothing is waiting for review.</div>';
+        });
+      });
+    });
+  }
+
+  // ===================================================================== reports
+  function viewReports(main, st) {
+    st.tab = st.tab || 'summary';
+    main.innerHTML = '<div class="tabs no-print"><button type="button" data-t="summary">Summary</button><button type="button" data-t="report">Test report</button></div><div id="rp-body"></div>';
+    $$('.tabs button', main).forEach(function (b) {
+      if (b.getAttribute('data-t') === st.tab) b.classList.add('active');
+      b.addEventListener('click', function () { st.tab = b.getAttribute('data-t'); viewReports(main, st); });
+    });
+    var body = $('#rp-body', main);
+    if (st.tab === 'summary') return summaryTab(body, st);
+    return testReportTab(body, st);
+  }
+
+  function summaryTab(body, st) {
+    st.kind = st.kind || 'daily';
+    st.date = st.date || today();
+    st.from = st.from || addDays(today(), -6);
+    st.to = st.to || today();
+    body.innerHTML = '<div class="panel no-print"><div class="panel-head"><h2>Summary</h2></div><div class="grid">' +
+      field('Period', '<select id="su-kind">' + options([{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly (Mon–Sun)' }, { value: 'monthly', label: 'Monthly' }, { value: 'yearly', label: 'Yearly' }, { value: 'custom', label: 'Custom range' }], st.kind) + '</select>') +
+      '<div id="su-dates" class="grid" style="grid-column: span 2"></div></div>' +
+      '<div class="actions"><button class="btn primary" id="su-go">Show summary</button><button class="btn" id="su-print">Print</button><button class="btn" id="su-csv">Export CSV</button></div></div>' +
+      '<div id="su-out"></div>';
+    var dates = function () {
+      $('#su-dates', body).innerHTML = st.kind === 'custom'
+        ? field('From', '<input type="date" id="su-from" value="' + esc(st.from) + '">') + field('To', '<input type="date" id="su-to" value="' + esc(st.to) + '">')
+        : field(st.kind === 'daily' ? 'Date' : st.kind === 'weekly' ? 'Any date in the week' : st.kind === 'yearly' ? 'Any date in the year' : 'Any date in the month', '<input type="date" id="su-date" value="' + esc(st.date) + '">');
+    };
+    dates();
+    $('#su-kind', body).addEventListener('change', function () { st.kind = this.value; dates(); });
+    var show = function (btn) {
+      if (st.kind === 'custom') { st.from = $('#su-from', body).value; st.to = $('#su-to', body).value; } else st.date = $('#su-date', body).value;
+      return run(btn, function () {
+        return call('summary', { kind: st.kind, date: st.date, from: st.from, to: st.to }).then(function (d) {
+          st.summary = d;
+          $('#su-out', body).innerHTML = summaryHtml(d);
+        });
+      });
+    };
+    $('#su-go', body).addEventListener('click', function () { show(this); });
+    $('#su-print', body).addEventListener('click', function () {
+      if (!st.summary) { toast('Show a summary first.', 'error'); return; }
+      printHtml('<div class="report"><h1>' + esc(S.init.settings.labName) + '</h1>' + summaryHtml(st.summary) + '</div>');
+    });
+    $('#su-csv', body).addEventListener('click', function () {
+      var d = st.summary;
+      if (!d) { toast('Show a summary first.', 'error'); return; }
+      var rows = [['Summary', d.range.label], [], ['Location'].concat(d.types.map(function (t) { return t.name; })).concat(['Total', 'Pass', 'Fail', 'Pending', 'Rejected'])];
+      d.locations.forEach(function (l) {
+        rows.push([l.name].concat(d.types.map(function (t) { return l.byType[t.code] || 0; })).concat([l.total, l.pass, l.fail, l.pending, l.rejected]));
+      });
+      rows.push(['Total'].concat(d.types.map(function (t) { return d.totals.byType[t.code] || 0; })).concat([d.totals.tested, d.totals.pass, d.totals.fail, d.totals.pending, d.totals.rejected]));
+      rows.push([], ['Reported in period', d.tat.reported], ['On time', d.tat.onTime], ['Late', d.tat.late], ['Average TAT (days)', d.tat.avgDays]);
+      if (d.failed.length) {
+        rows.push([], ['Failed samples'], ['Sample Code', 'Booking Date', 'Location', 'Type', 'Details', 'Results', 'Reported']);
+        d.failed.forEach(function (s) { rows.push([s.code, s.bookingDate, s.locationName, s.typeName, s.details, s.resultText, s.reportingDate]); });
+      }
+      if (d.from !== d.to) {
+        var long = d.daily.length > 62;
+        rows.push([], [long ? 'Month by month' : 'Day by day'], [long ? 'Month' : 'Date'].concat(d.types.map(function (t) { return t.name; })).concat(['Received', 'Rejected', 'Pass', 'Fail', 'Reports issued']));
+        (long ? d.monthly : d.daily).forEach(function (r) {
+          rows.push([long ? r.label : r.date].concat(d.types.map(function (t) { return r.byType[t.code] || 0; })).concat([r.received, r.rejected, r.pass, r.fail, r.reported]));
+        });
+      }
+      downloadCsv('summary_' + d.from + '_' + d.to + '.csv', rows);
+    });
+    return show($('#su-go', body));
+  }
+
+  function summaryHtml(d) {
+    var T = d.totals, tat = d.tat;
+    var card = function (k, v, cls) { return '<div class="card ' + (cls || '') + '"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v === null ? '—' : v) + '</div></div>'; };
+    var typeHeads = d.types.map(function (t) { return '<th class="num">' + esc(t.name) + '</th>'; }).join('');
+    var html = '<div class="panel"><div class="panel-head"><h2>Summary · ' + esc(d.range.label) + '</h2><span class="muted small">' +
+      esc(fmtDate(d.from)) + (d.from !== d.to ? ' to ' + esc(fmtDate(d.to)) : '') + '</span></div>' +
+      '<div class="cards">' + card('Samples received', T.received) + card('Rejected', T.rejected) + card('Tested', T.tested) +
+      card('Pass', T.pass, 'pass') + card('Fail', T.fail, T.fail ? 'fail' : '') + card('Results pending', T.pending, T.pending ? 'warn' : '') + '</div>' +
+      '<div class="cards">' + card('Reports issued in period', tat.reported) + card('Issued on time', tat.onTimePct === null ? '—' : tat.onTimePct + '%', tat.late ? 'warn' : 'pass') +
+      card('Average TAT (days)', tat.avgDays) + card('Longest TAT (days)', tat.maxDays) + card('Overdue now', d.overdue.length, d.overdue.length ? 'fail' : '') + '</div>' +
+      '<h3>By location (samples booked in the period)</h3><div class="table-wrap"><table><thead><tr><th>Location</th>' + typeHeads +
+      '<th class="num">Total</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Pending</th><th class="num">Rejected</th></tr></thead><tbody>' +
+      d.locations.map(function (l) {
+        return '<tr><td>' + esc(l.name) + ' <span class="muted small">(' + esc(l.code) + ')</span></td>' + d.types.map(function (t) { return '<td class="num">' + (l.byType[t.code] || 0) + '</td>'; }).join('') +
+          '<td class="num"><b>' + l.total + '</b></td><td class="num">' + l.pass + '</td><td class="num">' + (l.fail ? '<b style="color:var(--fail)">' + l.fail + '</b>' : 0) + '</td><td class="num">' + l.pending + '</td><td class="num">' + l.rejected + '</td></tr>';
+      }).join('') +
+      '<tr class="total"><td>Total</td>' + d.types.map(function (t) { return '<td class="num">' + (T.byType[t.code] || 0) + '</td>'; }).join('') +
+      '<td class="num">' + T.tested + '</td><td class="num">' + T.pass + '</td><td class="num">' + T.fail + '</td><td class="num">' + T.pending + '</td><td class="num">' + T.rejected + '</td></tr>' +
+      '</tbody></table></div>';
+    if (d.from !== d.to) {
+      var long = d.daily.length > 62;
+      html += '<h3 style="margin-top:16px">' + (long ? 'Month by month' : 'Day by day') + '</h3><div class="table-wrap"><table><thead><tr><th>' + (long ? 'Month' : 'Date') + '</th>' + typeHeads +
+        '<th class="num">Received</th><th class="num">Rejected</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Reports issued</th></tr></thead><tbody>' +
+        (long ? d.monthly : d.daily).map(function (r) {
+          return '<tr><td class="nowrap">' + esc(long ? r.label : fmtDate(r.date)) + '</td>' + d.types.map(function (t) { return '<td class="num">' + (r.byType[t.code] || 0) + '</td>'; }).join('') +
+            '<td class="num">' + r.received + '</td><td class="num">' + r.rejected + '</td><td class="num">' + r.pass + '</td><td class="num">' + r.fail + '</td><td class="num">' + r.reported + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    html += '<h3 style="margin-top:16px">Failed samples</h3>' + (d.failed.length ? '<div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Booked</th><th>Location</th><th>Type</th><th>Details</th><th>Results</th><th>Reported</th></tr></thead><tbody>' +
+      d.failed.map(function (s) {
+        return '<tr><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) + '</td><td>' + esc(s.locationName) + '</td><td>' + esc(s.typeName) +
+          '</td><td>' + esc(s.details) + '</td><td>' + esc(s.resultText) + '</td><td class="nowrap">' + esc(fmtDate(s.reportingDate)) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="empty">No failed samples.</div>');
+    html += '<h3 style="margin-top:16px">Overdue right now (as of ' + esc(fmtDate(d.today)) + ')</h3>' + (d.overdue.length ? '<div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Booked</th><th>Due</th><th>Location</th><th>Type</th><th>Details</th><th>Status</th></tr></thead><tbody>' +
+      d.overdue.map(function (s) {
+        return '<tr><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) + '</td><td class="nowrap">' + esc(fmtDate(s.dueDate)) + '</td><td>' + esc(s.locationName) +
+          '</td><td>' + esc(s.typeName) + '</td><td>' + esc(s.details) + '</td><td>' + statusBadge(s.status) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="empty">Nothing overdue.</div>');
+    return html + '</div>';
+  }
+
+  function testReportTab(body, st) {
+    body.innerHTML = '<div class="panel no-print"><div class="panel-head"><h2>Test report</h2></div>' +
+      '<p class="muted small">Print one report per booking, or for all samples taken at a location on a date.</p><div class="grid">' +
+      field('Booking ID', '<input type="text" id="tr-bk" value="' + esc(st.bookingId || '') + '" placeholder="BK-261113-001">') +
+      field('or Location', '<select id="tr-loc">' + options(allLocOptions(), st.locationCode, '—') + '</select>') +
+      field('and Booking date', '<input type="date" id="tr-date" value="' + esc(st.date2 || today()) + '">') +
+      '</div><div class="actions"><button class="btn primary" id="tr-go">Preview</button><button class="btn" id="tr-print">Print</button></div></div><div id="tr-out"></div>';
+    var preview = function (btn) {
+      st.bookingId = $('#tr-bk', body).value.trim();
+      st.locationCode = $('#tr-loc', body).value;
+      st.date2 = $('#tr-date', body).value;
+      var p = st.bookingId ? { bookingId: st.bookingId } : { locationCode: st.locationCode, date: st.date2 };
+      return run(btn, function () {
+        return call('testReport', p).then(function (r) { st.reportHtml = reportHtml(r); $('#tr-out', body).innerHTML = '<div class="panel">' + st.reportHtml + '</div>'; });
+      });
+    };
+    $('#tr-go', body).addEventListener('click', function () { preview(this); });
+    $('#tr-print', body).addEventListener('click', function () {
+      if (!st.reportHtml) { toast('Preview the report first.', 'error'); return; }
+      printHtml(st.reportHtml);
+    });
+    if (st.auto) { st.auto = false; preview($('#tr-go', body)); }
+  }
+
+  function reportHtml(r) {
+    var provisional = r.samples.some(function (s) { return s.status !== 'Reported'; });
+    var uniq = function (arr) { return arr.filter(function (v, i, a) { return v && a.indexOf(v) === i; }); };
+    var rows = r.samples.map(function (s) {
+      var res = s.results;
+      var sampleCell = esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + '<br>' + esc(s.details) +
+        (s.batchNo ? '<br><span class="small">Batch ' + esc(s.batchNo) + '</span>' : '');
+      var overall = s.status === 'Reported' ? '<b>' + esc(s.finalResult) + '</b>' : '<i>' + esc(s.status === 'Booked' ? 'Awaiting results' : 'Under review') + '</i>';
+      if (!res.length || s.status === 'Booked') {
+        return '<tr><td class="mono">' + esc(s.code) + '</td><td>' + sampleCell + '</td><td colspan="5"><i>Results awaited</i></td><td>' + overall + '</td></tr>';
+      }
+      return res.map(function (x, i) {
+        var lead = i === 0 ? '<td class="mono" rowspan="' + res.length + '">' + esc(s.code) + '</td><td rowspan="' + res.length + '">' + sampleCell + '</td>' : '';
+        var tail = i === 0 ? '<td rowspan="' + res.length + '">' + overall + '</td>' : '';
+        return '<tr>' + lead + '<td>' + esc(x.paramName) + '</td><td>' + esc(x.display) + '</td><td>' + esc(x.unit) + '</td><td>' + esc(x.limit) + '</td><td>' +
+          esc(x.result === 'Pass' || x.result === 'Fail' ? x.result : '—') + '</td>' + tail + '</tr>';
+      }).join('');
+    }).join('');
+    var methods = Object.keys(r.methods || {}).filter(function (k) { return r.samples.some(function (s) { return s.results.some(function (x) { return x.paramName === k; }); }); });
+    return '<div class="report"><h1>' + esc(r.labName) + '</h1><h2>' + esc(r.title) + '</h2>' +
+      (provisional ? '<div class="provisional">PROVISIONAL — not all results are approved</div>' : '') +
+      '<div class="meta"><div><b>Customer:</b> ' + esc(r.location.company || '—') + '</div><div><b>Location:</b> ' + esc(r.location.name) + ' (' + esc(r.location.code) + ')</div>' +
+      (r.location.address ? '<div><b>Address:</b> ' + esc(r.location.address) + '</div>' : '') +
+      '<div><b>Booking ID:</b> ' + esc(r.bookingIds.join(', ')) + '</div><div><b>Sampling date:</b> ' + esc(r.bookingDates.map(fmtDate).join(', ')) + '</div>' +
+      '<div><b>Collected by:</b> ' + esc(uniq(r.samples.map(function (s) { return s.collectedBy; })).join(', ')) + '</div>' +
+      '<div><b>Report date:</b> ' + esc(uniq(r.samples.map(function (s) { return fmtDate(s.reportingDate); })).join(', ') || '—') + '</div>' +
+      '<div><b>Samples:</b> ' + r.samples.length + '</div></div>' +
+      '<table><thead><tr><th>Sample code</th><th>Sample</th><th>Parameter</th><th>Result</th><th>Unit</th><th>Limit</th><th>Conformity</th><th>Overall</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      (methods.length ? '<p class="small"><b>Methods:</b> ' + methods.map(function (k) { return esc(k) + ' – ' + esc(r.methods[k]); }).join('; ') + '</p>' : '') +
+      '<p class="small">' + esc(r.footer) + '</p>' +
+      '<div class="sign"><div>Analysed by: ' + esc(uniq(r.samples.map(function (s) { return s.resultsBy; })).join(', ')) + '</div>' +
+      '<div>Approved by: ' + esc(uniq(r.samples.map(function (s) { return s.reviewedBy; })).join(', ')) + '</div></div>' +
+      '<p class="small muted">Generated ' + esc(fmtDate(r.generatedAt)) + '</p></div>';
+  }
+
+  // ===================================================================== masters
+  function viewMasters(main, st) {
+    st.master = st.master || 'locations';
+    return call('masterList', { master: st.master }).then(function (d) {
+      var labelFor = function (f, v) {
+        if (f.type === 'bool') return v === 'No' ? 'No' : (v ? 'Yes' : '');
+        if (f.type === 'ref') { var r = (d.refs[f.ref] || []).filter(function (x) { return x.value === String(v); })[0]; return r ? r.label : v; }
+        return v;
+      };
+      var help = {
+        specs: 'Which parameters are tested for each sample type, how results are entered, and the Pass/Fail limit. Leave "Limit Type" blank until you have the limit — the reviewer then decides Pass/Fail by hand.',
+        locations: 'Locations appear in the booking dropdown. Their Code is used inside sample codes.',
+        staff: 'People shown in the "Collected by" dropdown. They do not need a login.',
+        categories: 'Optional sub-types per sample type (e.g. Drinking Water). If a type has categories, choosing one is required.'
+      }[st.master];
+      main.innerHTML = '<div class="tabs">' + d.masters.map(function (m) {
+        return '<button type="button" data-m="' + m.key + '" class="' + (m.key === st.master ? 'active' : '') + '">' + esc(m.title) + '</button>';
+      }).join('') + '</div>' +
+        '<div class="panel"><div class="panel-head"><h2>' + esc(d.title) + '</h2><button class="btn primary" id="ms-add">+ Add</button>' +
+        (st.master === 'locations' ? '<button class="btn" id="ms-import">Import from old sheet</button>' : '') + '</div>' +
+        (help ? '<div class="callout small">' + esc(help) + '</div>' : '') +
+        (d.rows.length ? '<div class="table-wrap"><table><thead><tr>' + d.fields.map(function (f) { return '<th>' + esc(f.name) + '</th>'; }).join('') +
+          (st.master === 'specs' ? '<th>Limit</th>' : '') + '</tr></thead><tbody>' +
+          d.rows.map(function (r, i) {
+            var inactive = r.Active === 'No';
+            return '<tr class="clickable" data-i="' + i + '"' + (inactive ? ' style="opacity:.5"' : '') + '>' + d.fields.map(function (f) { return '<td>' + esc(labelFor(f, r[f.name])) + '</td>'; }).join('') +
+              (st.master === 'specs' ? '<td class="nowrap">' + esc(specLimitText(r)) + '</td>' : '') + '</tr>';
+          }).join('') + '</tbody></table></div>' : '<div class="empty">No records yet.</div>') + '</div>';
+      $$('.tabs button', main).forEach(function (b) { b.addEventListener('click', function () { st.master = b.getAttribute('data-m'); go('masters'); }); });
+      $('#ms-add', main).addEventListener('click', function () { editMaster(d, null, st); });
+      $$('tr[data-i]', main).forEach(function (tr) { tr.addEventListener('click', function () { editMaster(d, d.rows[+tr.getAttribute('data-i')], st); }); });
+      var imp = $('#ms-import', main);
+      if (imp) imp.addEventListener('click', function () {
+        var body = openModal('Import locations', '<form id="im-form"><p class="muted">Reads the "Location List" tab of the old Booking DLF sheet and adds any location codes that are not here yet, using the latest name used for each code.</p>' +
+          field('Spreadsheet ID of the old sheet', '<input type="text" name="id" placeholder="the long ID from the sheet URL">', { req: true }) +
+          '<div class="actions"><button class="btn primary" type="submit" id="im-go">Import</button></div></form>');
+        $('#im-form', body).addEventListener('submit', function (e) {
+          e.preventDefault();
+          run($('#im-go', body), function () {
+            return call('importLegacyLocations', { spreadsheetId: e.target.elements.id.value.trim() }).then(function (r) {
+              closeModal();
+              toast('Added ' + r.added.length + ' location(s); ' + r.skipped.length + ' already existed. Please check Company / Location names.', 'success');
+              return refreshInit().then(function () { go('masters'); });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  function specLimitText(r) {
+    var unit = r.Unit ? ' ' + r.Unit : '';
+    switch (r['Limit Type']) {
+      case 'Max': return '≤ ' + r.Max + unit;
+      case 'Min': return '≥ ' + r.Min + unit;
+      case 'Range': return r.Min + ' – ' + r.Max + unit;
+      case 'Allowed Values': return String(r['Allowed Values'] || '').split('|').join(' / ');
+      case 'Report Only': return 'Report only';
+      default: return 'Not set';
+    }
+  }
+
+  function editMaster(d, row, st) {
+    var isNew = !row;
+    row = row || {};
+    var inputs = d.fields.map(function (f) {
+      var v = row[f.name] === undefined ? '' : row[f.name];
+      var isKey = d.key.indexOf(f.name) >= 0;
+      var ro = !isNew && isKey;
+      var name = ' name="' + esc(f.name) + '"' + (ro ? ' disabled' : '');
+      var input;
+      if (f.type === 'bool') input = '<select' + name + '>' + options(['Yes', 'No'], isNew && f.name === 'Active' ? 'Yes' : (v || (f.name === 'Mandatory' && isNew ? 'Yes' : 'No'))) + '</select>';
+      else if (f.type === 'select') input = '<select' + name + '>' + options(f.options.map(function (o) { return { value: o, label: o || '(blank)' }; }), v) + '</select>';
+      else if (f.type === 'ref') input = '<select' + name + '>' + options((d.refs[f.ref] || []).filter(function (o) { return o.active || o.value === String(v); }), v, 'Choose…') + '</select>';
+      else input = '<input type="' + (f.type === 'number' ? 'number" step="any' : 'text') + '"' + name + ' value="' + esc(v) + '">';
+      return field(f.name, input, { req: f.required, help: f.help });
+    }).join('');
+    var body = openModal((isNew ? 'Add to ' : 'Edit ') + d.title, '<form id="me-form"><div class="grid">' + inputs + '</div>' +
+      (isNew ? '' : '<p class="small muted">To stop using a record, set Active to No. Records are never deleted, so history stays intact.</p>') +
+      '<div class="actions"><button class="btn primary" type="submit" id="me-save">Save</button></div></form>');
+    $('#me-form', body).addEventListener('submit', function (e) {
+      e.preventDefault();
+      var rec = {};
+      d.fields.forEach(function (f) { var el = e.target.elements[f.name]; rec[f.name] = el.disabled ? row[f.name] : el.value; });
+      run($('#me-save', body), function () {
+        return call('masterSave', { master: d.master, record: rec, isNew: isNew }).then(function () {
+          closeModal();
+          toast('Saved.', 'success');
+          return refreshInit().then(function () { go('masters'); });
+        });
+      });
+    });
+  }
+
+  // ===================================================================== users
+  function viewUsers(main) {
+    return call('userList').then(function (d) {
+      main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Users</h2><button class="btn primary" id="us-add">+ Add user</button></div>' +
+        '<div class="callout small">Roles — <b>Booking</b>: create/edit bookings · <b>Analyst</b>: enter results · <b>Reviewer</b>: approve results · <b>Viewer</b>: dashboards and reports only · <b>Admin</b>: everything, including masters, users and settings.</div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Roles</th><th>Active</th><th>Last sign-in</th><th></th></tr></thead><tbody>' +
+        d.rows.map(function (u, i) {
+          return '<tr' + (u.active ? '' : ' style="opacity:.5"') + '><td class="mono">' + esc(u.username) + '</td><td>' + esc(u.fullName) + '</td><td>' + esc(u.email) + '</td><td>' + esc(u.roles.join(', ')) +
+            '</td><td>' + (u.active ? 'Yes' : 'No') + '</td><td class="nowrap">' + esc(fmtDate(u.lastLogin)) + (u.mustChange ? ' <span class="badge Review">temp password</span>' : '') +
+            '</td><td class="nowrap"><button class="btn small" data-e="' + i + '">Edit</button> <button class="btn small" data-r="' + i + '">Reset password</button></td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      $('#us-add', main).addEventListener('click', function () { editUser(d, null); });
+      $$('[data-e]', main).forEach(function (b) { b.addEventListener('click', function () { editUser(d, d.rows[+b.getAttribute('data-e')]); }); });
+      $$('[data-r]', main).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var u = d.rows[+b.getAttribute('data-r')];
+          if (!confirm('Reset the password of ' + u.username + '?')) return;
+          run(b, function () { return call('userResetPassword', { username: u.username }).then(function (r) { showTempPassword(u.username, r.tempPassword); }); });
+        });
+      });
+    });
+  }
+
+  function showTempPassword(username, pwd) {
+    openModal('Temporary password', '<p>Give this temporary password to <b>' + esc(username) + '</b>. It is shown only once; they must change it at first sign-in.</p>' +
+      '<p class="temp-pass">' + esc(pwd) + '</p><div class="actions"><button class="btn primary" data-action="close-modal">Done</button></div>');
+  }
+
+  function editUser(d, u) {
+    var isNew = !u;
+    u = u || { username: '', fullName: '', email: '', roles: [], active: true };
+    var body = openModal(isNew ? 'Add user' : 'Edit ' + u.username, '<form id="ue-form"><div class="grid">' +
+      field('Username', '<input type="text" name="username" value="' + esc(u.username) + '"' + (isNew ? '' : ' disabled') + ' autocapitalize="none">', { req: true, help: 'Lowercase letters, digits, dot, dash or underscore.' }) +
+      field('Full name', '<input type="text" name="fullName" value="' + esc(u.fullName) + '">', { req: true }) +
+      field('Email', '<input type="email" name="email" value="' + esc(u.email) + '">') +
+      field('Active', '<select name="active">' + options(['Yes', 'No'], u.active ? 'Yes' : 'No') + '</select>') +
+      '</div><div class="field" style="margin-top:12px"><label class="req">Roles</label><div style="display:flex;flex-wrap:wrap;gap:14px">' +
+      d.roles.map(function (r) { return '<label class="check"><input type="checkbox" name="role" value="' + esc(r) + '"' + (u.roles.indexOf(r) >= 0 ? ' checked' : '') + '> ' + esc(r) + '</label>'; }).join('') +
+      '</div></div><div class="actions"><button class="btn primary" type="submit" id="ue-save">Save</button></div></form>');
+    $('#ue-form', body).addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = e.target.elements;
+      var roles = $$('input[name=role]', body).filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
+      run($('#ue-save', body), function () {
+        return call('userSave', { username: isNew ? f.username.value : u.username, fullName: f.fullName.value, email: f.email.value, roles: roles, active: f.active.value === 'Yes', isNew: isNew })
+          .then(function (r) {
+            if (r.tempPassword) showTempPassword(f.username.value.trim().toLowerCase(), r.tempPassword); else closeModal();
+            toast('User saved.', 'success');
+            go('users');
+          });
+      });
+    });
+  }
+
+  // ===================================================================== settings
+  function viewSettings(main) {
+    return call('settingsGet').then(function (d) {
+      main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Settings</h2></div><form id="st-form"><div class="grid">' +
+        d.rows.map(function (r) {
+          var input;
+          if (r.key === 'Require Review') input = '<select name="' + esc(r.key) + '">' + options(['Yes', 'No'], r.value) + '</select>';
+          else if (r.key === 'Sequence Reset') input = '<select name="' + esc(r.key) + '">' + options(['Never', 'Yearly', 'Monthly', 'Daily'], r.value) + '</select>';
+          else input = '<input type="text" name="' + esc(r.key) + '" value="' + esc(r.value) + '">';
+          return field(r.key, input, { help: r.desc });
+        }).join('') + '</div><div class="callout small" style="margin-top:12px">Example of the next sample code: <b class="mono" id="st-ex"></b></div>' +
+        '<div class="actions"><button class="btn primary" type="submit" id="st-save">Save settings</button></div></form></div>' +
+        '<div class="panel"><div class="panel-head"><h3>Old Booking DLF sheet</h3></div>' +
+        '<p class="muted small">Copies past samples and results (with their old codes) so past summaries and reports work here. Uses "Legacy Spreadsheet ID" above — save it first. ' +
+        'Safe to run again: samples already imported are skipped, so a later run only adds new rows. Large sheets import in parts of 4,000 samples; press the button until nothing remains.</p>' +
+        '<div class="actions"><button class="btn" id="st-imp-loc">Import locations</button><button class="btn primary" id="st-imp-hist">Import past samples</button></div><div id="st-imp-out" class="small" style="margin-top:8px;white-space:pre-line"></div></div>';
+      var form = $('#st-form', main);
+      $('#st-imp-loc', main).addEventListener('click', function () {
+        run(this, function () {
+          return call('importLegacyLocations', {}).then(function (r) {
+            $('#st-imp-out', main).textContent = 'Locations added: ' + r.added.length + (r.added.length ? ' (' + r.added.join(', ') + ')' : '') + '. Already present: ' + r.skipped.length + '.';
+            return refreshInit();
+          });
+        });
+      });
+      $('#st-imp-hist', main).addEventListener('click', function () {
+        if (!confirm('Import past samples from the old sheet now? This can take a few minutes.')) return;
+        run(this, function () {
+          $('#st-imp-out', main).textContent = 'Importing… please keep this page open.';
+          return call('importLegacyHistory', {}).then(function (r) {
+            $('#st-imp-out', main).textContent = 'Imported ' + r.imported + ' sample(s) and ' + r.results + ' result value(s). Already present: ' + r.existing + '. Still to import: ' + r.remaining + '.' +
+              (r.remaining ? '\nPress "Import past samples" again to continue.' : '') +
+              (r.problems.length ? '\nRows not imported (' + r.problems.length + '):\n' + r.problems.slice(0, 20).join('\n') : '');
+            return refreshInit();
+          });
+        });
+      });
+      var example = function () {
+        var t = form.elements['Sample Code Template'].value;
+        var digits = parseInt(form.elements['Sequence Digits'].value, 10) || 1;
+        var dte = today();
+        var map = { LOC: 'A', TYPE: 'WT', YYYY: dte.slice(0, 4), YY: dte.slice(2, 4), MM: dte.slice(5, 7), DD: dte.slice(8, 10), YYMMDD: dte.slice(2, 4) + dte.slice(5, 7) + dte.slice(8, 10), SEQ: ('00000000' + 1).slice(-digits) };
+        $('#st-ex', main).textContent = t.replace(/\{([A-Z]+)\}/g, function (m, k) { return map[k] !== undefined ? map[k] : m; });
+      };
+      form.addEventListener('input', example);
+      example();
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var values = {};
+        d.rows.forEach(function (r) { values[r.key] = form.elements[r.key].value; });
+        run($('#st-save', main), function () {
+          return call('settingsSave', { values: values }).then(function () { toast('Settings saved.', 'success'); return refreshInit().then(function () { renderShell(); }); });
+        });
+      });
+    });
+  }
+
+  boot();
+})();
+</script>
+
+</body>
+</html>
