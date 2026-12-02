@@ -59,7 +59,7 @@ test('setup creates tabs, seeds masters, hides private tabs, is re-runnable', ()
   env.ctx.setup();
   assert.equal(env.rows('M_SampleTypes').length, 4);
   assert.equal(env.rows('Users').length, 1);
-  assert.equal(env.rows('Settings').length, 11);
+  assert.equal(env.rows('Settings').length, 12);
 });
 
 test('login protection, sessions and roles', () => {
@@ -391,4 +391,75 @@ test('admin adds a new location and sample type → they appear in dropdowns and
   const row = sum.locations.find((l) => l.code === 'E');
   assert.ok(row && row.total === 1, 'inactive location still in the summary');
   assert.equal(env.ok(users.viewer, 'getSample', { code: codes[0] }).sample.locationCode, 'E');
+});
+
+test('customer role: only reported samples of own locations, no values, no reports — enforced on the server', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  env.ok(env.admin, 'settingsSave', { values: { 'Require Review': 'No' } });
+  const header = { bookingDate: '2026-11-13', concernedPerson: 'Chef X', mobile: '9876543210', collectedBy: 'Collector One', remarks: 'internal note' };
+  const a = env.ok(users.booker, 'createBooking', Object.assign({ locationCode: 'A' }, header, { lines: [lineWater, lineWater, lineWater] })).codes;
+  const b = env.ok(users.booker, 'createBooking', Object.assign({ locationCode: 'B' }, header, { lines: [lineWater] })).codes;
+  const absent = { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } };
+  env.ok(users.analyst, 'saveResults', { items: [
+    { code: a[0], values: absent, finalResult: 'Pass', remarks: 'lab remark' },
+    { code: a[1], values: { COLI: { text: 'Present' }, ECOLI: { text: 'Absent' } }, finalResult: 'Fail' },
+    { code: b[0], values: absent, finalResult: 'Pass' }
+  ] }); // a[2] stays pending
+
+  // Admin validation
+  const save = (u, extra) => env.api(env.admin, 'userSave', Object.assign({ username: u, fullName: 'Cust', roles: ['Customer'], active: true, isNew: true }, extra));
+  assert.match(save('cust0', { locations: [] }).error, /Choose the locations/);
+  assert.match(save('cust0', { locations: ['Z'] }).error, /Unknown location/);
+  assert.match(save('cust0', { roles: ['Customer', 'Booking'], locations: ['A'] }).error, /cannot be combined/);
+  const cust = env.login('cust_a', save('cust_a', { locations: ['A'] }).data.tempPassword);
+  const custAll = env.login('cust_all', save('cust_all', { locations: ['*'] }).data.tempPassword);
+  assert.equal(env.rows('Users').find((r) => r.Username === 'cust_a').Locations, 'A');
+  assert.equal(env.rows('Users').find((r) => r.Username === 'cust_all').Locations, 'ALL');
+
+  // What the customer gets
+  const init = env.ok(cust, 'init');
+  assert.equal(init.user.customer, true);
+  assert.deepEqual(init.lists.locations.map((l) => l.code), ['A']);
+  assert.deepEqual(init.lists.staff, []);
+  const reg = env.ok(cust, 'register', { from: '2026-11-01', to: '2026-11-30' });
+  assert.deepEqual(reg.rows.map((s) => s.code).sort(), [a[0], a[1]].sort(), 'only reported samples of A');
+  assert.deepEqual(reg.params, []);
+  for (const s of reg.rows) {
+    for (const k of ['mobile', 'concernedPerson', 'bookingRemarks', 'resultRemarks', 'autoResult', 'overrideReason', 'resultSummary', 'createdBy']) assert.ok(!(k in s), k + ' hidden');
+    assert.deepEqual(s.values, {});
+  }
+  // Filters cannot widen the scope
+  assert.equal(env.ok(cust, 'register', { locationCode: 'B' }).rows.length, 0);
+  assert.equal(env.ok(cust, 'register', { status: 'Booked' }).rows.length, 2, 'status filter is forced to Reported');
+  // Detail: own reported sample only, without results or history
+  const det = env.ok(cust, 'getSample', { code: a[1] });
+  assert.equal(det.sample.finalResult, 'Fail');
+  assert.deepEqual(det.results, []);
+  assert.deepEqual(det.audit, []);
+  assert.match(env.api(cust, 'getSample', { code: b[0] }).error, /not found/);
+  assert.match(env.api(cust, 'getSample', { code: a[2] }).error, /not found/);
+  // Everything else is refused
+  for (const act of ['summary', 'testReport', 'listSamples', 'pendingResults', 'pendingReview', 'createBooking', 'saveResults', 'masterList', 'userList', 'settingsGet']) {
+    assert.match(env.api(cust, act, { kind: 'daily', date: '2026-11-13', bookingId: 'x', typeCode: 'WT' }).error, /role does not allow/, act);
+  }
+  // Dashboard: pass and fail, this month and this financial year
+  const dash = env.ok(cust, 'dashboard');
+  assert.deepEqual(dash.month, { completed: 2, pass: 1, fail: 1 });
+  assert.deepEqual(dash.year, { completed: 2, pass: 1, fail: 1 });
+  assert.equal(dash.fy.label, 'FY 2026-27');
+  assert.deepEqual(dash.byLocation.map((l) => l.code), ['A']);
+  assert.deepEqual(dash.recentFailed.map((s) => s.code), [a[1]]);
+  assert.ok(!('mobile' in dash.recentFailed[0]));
+  const dashAll = env.ok(custAll, 'dashboard');
+  assert.deepEqual(dashAll.year, { completed: 3, pass: 2, fail: 1 });
+  assert.equal(env.ok(custAll, 'register', {}).rows.length, 3);
+  // Staff dashboard is unchanged
+  assert.ok('pendingResults' in env.ok(users.viewer, 'dashboard'));
+
+  // Changing a customer's locations or deactivating takes effect at once (cache refreshed on write)
+  env.ok(env.admin, 'userSave', { username: 'cust_a', fullName: 'Cust', roles: ['Customer'], locations: ['B'], active: true });
+  assert.deepEqual(env.ok(cust, 'register', {}).rows.map((s) => s.code), [b[0]]);
+  env.ok(env.admin, 'userSave', { username: 'cust_a', fullName: 'Cust', roles: ['Customer'], locations: ['B'], active: false });
+  assert.equal(env.api(cust, 'dashboard').error, 'SESSION_EXPIRED');
 });

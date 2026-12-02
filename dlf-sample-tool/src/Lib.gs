@@ -113,6 +113,19 @@ var Lib = (function () {
     throw new Error('Unknown period type: ' + kind);
   }
 
+  /** Financial year containing dateStr; startMonth 1–12 (4 = April, India). */
+  function fyRange(dateStr, startMonth) {
+    if (!isIsoDate(dateStr)) throw new Error('Invalid date: ' + dateStr);
+    startMonth = Math.floor(Number(startMonth));
+    if (!(startMonth >= 1 && startMonth <= 12)) startMonth = 4;
+    var y = +dateStr.slice(0, 4), m = +dateStr.slice(5, 7);
+    var startYear = m >= startMonth ? y : y - 1;
+    var from = startYear + '-' + pad(startMonth, 2) + '-01';
+    var to = addDays((startYear + 1) + '-' + pad(startMonth, 2) + '-01', -1);
+    var label = startMonth === 1 ? 'FY ' + startYear : 'FY ' + startYear + '-' + String(startYear + 1).slice(2);
+    return { kind: 'fy', from: from, to: to, label: label };
+  }
+
   function customRange(from, to) {
     if (!isIsoDate(from) || !isIsoDate(to)) throw new Error('Choose a valid From and To date.');
     if (to < from) throw new Error('"To" date is before "From" date.');
@@ -442,6 +455,7 @@ var Lib = (function () {
   }
 
   return {
+    fyRange: fyRange,
     pad: pad, str: str, toNumber: toNumber, roundSig: roundSig, splitList: splitList,
     isIsoDate: isIsoDate, addDays: addDays, diffDays: diffDays, weekday: weekday,
     formatDate: formatDate, monthLabel: monthLabel, periodRange: periodRange, customRange: customRange,

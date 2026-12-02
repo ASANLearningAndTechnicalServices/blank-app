@@ -13,7 +13,9 @@
 
 var APP_NAME = 'DLF Sample Tool';
 var APP_VERSION = '1.0.0';
-var ROLES = ['Admin', 'Booking', 'Analyst', 'Reviewer', 'Viewer'];
+var ROLES = ['Admin', 'Booking', 'Analyst', 'Reviewer', 'Viewer', 'Customer'];
+/** Customers see only reported samples of their own locations, without result values or reports. */
+var CUSTOMER_ACTIONS = ['init', 'logout', 'changePassword', 'dashboard', 'register', 'getSample'];
 var STATUS = { BOOKED: 'Booked', ENTERED: 'Results Entered', REPORTED: 'Reported', REJECTED: 'Rejected' };
 
 // --------------------------------------------------------------------------------------
@@ -23,7 +25,7 @@ var STATUS = { BOOKED: 'Booked', ENTERED: 'Results Entered', REPORTED: 'Reported
 var SHEETS = {
   Settings: { cols: ['Key', 'Value', 'Description'] },
   Users: {
-    cols: ['Username', 'Full Name', 'Email', 'Roles', 'Active', 'Must Change Password', 'Password Hash', 'Salt', 'Last Login', 'Created At'],
+    cols: ['Username', 'Full Name', 'Email', 'Roles', 'Active', 'Must Change Password', 'Password Hash', 'Salt', 'Last Login', 'Created At', 'Locations'],
     dates: { 'Last Login': 'datetime', 'Created At': 'datetime' }, hidden: true
   },
   M_Locations: { cols: ['Code', 'Location Name', 'Company', 'Address', 'Contact Person', 'Contact Mobile', 'Sort Order', 'Active'] },
@@ -176,6 +178,7 @@ var SETTINGS = [
   { key: 'Require Review', value: 'Yes', desc: 'Yes = a Reviewer approves results before they are reported.' },
   { key: 'Max Backdate Days', value: '7', desc: 'How many days in the past a booking date may be.' },
   { key: 'Session Hours', value: '6', desc: 'Sign-in lasts this many hours of inactivity (max 6).' },
+  { key: 'Financial Year Start Month', value: '4', desc: 'Month the financial year starts (4 = April). Used for yearly figures and archiving.' },
   { key: 'Timezone', value: 'Asia/Kolkata', desc: 'Used for dates in codes, due dates and reports.' },
   { key: 'Legacy Spreadsheet ID', value: '', desc: 'Optional: ID of the old "Booking DLF" sheet (the long part of its URL), used to import locations and past samples.' }
 ];
@@ -208,6 +211,9 @@ function api(token, action, payloadJson) {
     var user = requireSession_(token);
     if (user.mustChange && ['init', 'changePassword', 'logout'].indexOf(action) < 0) {
       throw new Error('Please change your password first.');
+    }
+    if (isCustomer_(user) && CUSTOMER_ACTIONS.indexOf(action) < 0) {
+      throw new Error('Your role does not allow this.');
     }
     if (def.roles && !hasRole_(user, def.roles)) {
       throw new Error('Your role does not allow this (' + def.roles.join(' / ') + ' only).');
@@ -923,7 +929,34 @@ function requireSession_(token) {
     throw new Error('SESSION_EXPIRED');
   }
   cache.put('sess:' + token, username, sessionSeconds_()); // sliding expiry
-  return { username: user.username, fullName: user.fullName, roles: user.roles, mustChange: user.mustChange };
+  return { username: user.username, fullName: user.fullName, roles: user.roles, mustChange: user.mustChange, locations: user.locations || [] };
+}
+
+/** A customer login (never combined with staff roles in practice; if it is, the customer limits win). */
+function isCustomer_(user) {
+  return user.roles.indexOf('Customer') >= 0 && user.roles.indexOf('Admin') < 0;
+}
+
+/** Location codes a customer may see; ['*'] means all. Empty means none (deny by default). */
+function parseLocations_(v) {
+  var s = String(v || '').trim();
+  if (!s) return [];
+  if (s.toUpperCase() === 'ALL') return ['*'];
+  return s.split(/[,|]/).map(function (x) { return x.trim().toUpperCase(); }).filter(String);
+}
+
+function customerSees_(user, locationCode) {
+  return user.locations.indexOf('*') >= 0 || user.locations.indexOf(String(locationCode).toUpperCase()) >= 0;
+}
+
+/** The fields a customer may see for a reported sample (no contact details, internal notes or result values). */
+function customerSample_(s) {
+  return {
+    code: s.code, bookingId: s.bookingId, bookingDate: s.bookingDate, locationCode: s.locationCode, locationName: s.locationName,
+    company: s.company, typeCode: s.typeCode, typeName: s.typeName, category: s.category, details: s.details, quantity: s.quantity,
+    unit: s.unit, packaging: s.packaging, batchNo: s.batchNo, mfgDate: s.mfgDate, expDate: s.expDate, collectedBy: s.collectedBy,
+    status: s.status, finalResult: s.finalResult, reportingDate: s.reportingDate, dueDate: s.dueDate
+  };
 }
 
 /** Who may sign in, with roles — cached (no password data), refreshed whenever the Users tab is written. */
@@ -932,7 +965,8 @@ function sessionUsers_() {
     var map = {};
     readTable_('Users').rows.forEach(function (row) {
       var u = String(row.Username).trim().toLowerCase();
-      map[u] = { username: u, fullName: row['Full Name'] || row.Username, roles: parseRoles_(row.Roles), mustChange: yes_(row['Must Change Password']), active: active_(row) };
+      map[u] = { username: u, fullName: row['Full Name'] || row.Username, roles: parseRoles_(row.Roles), mustChange: yes_(row['Must Change Password']),
+        active: active_(row), locations: parseLocations_(row.Locations) };
     });
     return map;
   });
@@ -943,7 +977,7 @@ function createUser_(u, password) {
   appendRows_('Users', [{
     Username: u.username, 'Full Name': u.fullName, Email: u.email || '', Roles: u.roles.join(', '),
     Active: u.active ? 'Yes' : 'No', 'Must Change Password': 'Yes', 'Password Hash': hash_(password, salt), Salt: salt,
-    'Last Login': '', 'Created At': now_()
+    'Last Login': '', 'Created At': now_(), Locations: u.locations || ''
   }]);
 }
 
@@ -992,6 +1026,19 @@ function audit_(user, action, code, details) {
 // Init / dashboard
 // ======================================================================================
 function actInit_(p, user) {
+  var out = init_(user);
+  if (isCustomer_(user)) {
+    out.user.customer = true;
+    out.lists.locations = out.lists.locations.filter(function (l) { return customerSees_(user, l.code); });
+    out.lists.allLocations = out.lists.allLocations.filter(function (l) { return customerSees_(user, l.code); });
+    out.lists.staff = [];
+    out.lists.rejectReasons = [];
+    out.specsByType = {};
+  }
+  return out;
+}
+
+function init_(user) {
   var m = getMasters_();
   var act = function (list) { return list.filter(active_); };
   var categories = {};
@@ -1006,7 +1053,7 @@ function actInit_(p, user) {
     settings: {
       labName: setting_('Lab Name'), reportTitle: setting_('Report Title'), reportFooter: setting_('Report Footer'),
       requireReview: yes_(setting_('Require Review')), maxBackdateDays: num_(setting_('Max Backdate Days')) || 0,
-      codeTemplate: setting_('Sample Code Template'), today: today_()
+      codeTemplate: setting_('Sample Code Template'), today: today_(), fyStartMonth: num_(setting_('Financial Year Start Month')) || 4
     },
     lists: {
       locations: act(m.locations).map(function (l) {
@@ -1031,8 +1078,12 @@ function actInit_(p, user) {
   };
 }
 
-function actDashboard_() {
+function actDashboard_(p, user) {
   var today = today_();
+  if (user && isCustomer_(user)) {
+    return cached_('cdash:' + version_('DATA_VERSION') + ':' + version_('MASTERS_VERSION') + ':' + today + ':' + user.locations.join(',') + ':' + (props_().SPREADSHEET_ID || ''), 300,
+      function () { return customerDashboard_(user, today); });
+  }
   return cached_('dash:' + version_('DATA_VERSION') + ':' + today + ':' + (props_().SPREADSHEET_ID || ''), 300, function () { return dashboard_(today); });
 }
 
@@ -1060,6 +1111,31 @@ function dashboard_(today) {
       if (s.status === STATUS.REPORTED && s.finalResult === 'Fail') out.monthFail++;
     }
   });
+  return out;
+}
+
+/** Customer dashboard: completed (reported) samples of their locations, pass and fail, this month and this financial year. */
+function customerDashboard_(user, today) {
+  var fy = Lib.fyRange(today, num_(setting_('Financial Year Start Month')) || 4);
+  var month = today.slice(0, 7);
+  var blank = function () { return { completed: 0, pass: 0, fail: 0 }; };
+  var out = { today: today, fy: fy, month: blank(), year: blank(), byLocation: [], recentFailed: [] };
+  var locs = {}, failed = [];
+  getMasters_().locations.forEach(function (l) {
+    if (customerSees_(user, l.Code)) locs[l.Code] = { code: l.Code, name: l['Location Name'], month: blank(), year: blank() };
+  });
+  var add = function (o, s) { o.completed++; if (s.finalResult === 'Pass') o.pass++; if (s.finalResult === 'Fail') o.fail++; };
+  sampleIndex_(['bookingDate', 'locationCode', 'locationName', 'typeName', 'details', 'status', 'finalResult', 'reportingDate']).forEach(function (s) {
+    if (s.status !== STATUS.REPORTED || !customerSees_(user, s.locationCode)) return;
+    if (s.bookingDate < fy.from || s.bookingDate > fy.to) return;
+    var l = locs[s.locationCode] = locs[s.locationCode] || { code: s.locationCode, name: s.locationName, month: blank(), year: blank() };
+    add(out.year, s); add(l.year, s);
+    if (s.bookingDate.slice(0, 7) === month) { add(out.month, s); add(l.month, s); }
+    if (s.finalResult === 'Fail') failed.push(s);
+  });
+  out.byLocation = Object.keys(locs).map(function (k) { return locs[k]; }).filter(function (l) { return l.year.completed; });
+  failed.sort(function (a, b) { return a.bookingDate < b.bookingDate ? 1 : a.bookingDate > b.bookingDate ? -1 : b._row - a._row; });
+  out.recentFailed = samplesAt_(failed.slice(0, 10)).map(customerSample_);
   return out;
 }
 
@@ -1338,15 +1414,21 @@ function actCreateBooking_(p, user) {
   return result;
 }
 
-function actListSamples_(p) {
-  var f = p || {};
+function actListSamples_(p, user) {
+  var f = Object.assign({}, p || {});
+  var customer = user && isCustomer_(user);
+  if (customer) {
+    f.status = STATUS.REPORTED;
+    f.overdue = false;
+    if (f.locationCode && !customerSees_(user, f.locationCode)) return { total: 0, rows: [] };
+  }
   var q = String(f.q || '').trim().toLowerCase();
   var today = today_();
   var span = rowSpanForDates_(f.from, f.to);
   if (span && !span.first) return { total: 0, rows: [] };
   // Read only the columns the chosen filters need (booking date is always needed for sorting).
   var fields = ['bookingDate'];
-  if (f.locationCode) fields.push('locationCode');
+  if (f.locationCode || customer) fields.push('locationCode');
   if (f.typeCode) fields.push('typeCode');
   if (f.status || f.overdue) fields.push('status');
   if (f.result) fields.push('finalResult');
@@ -1357,6 +1439,7 @@ function actListSamples_(p) {
     if (f.from && s.bookingDate < f.from) return false;
     if (f.to && s.bookingDate > f.to) return false;
     if (f.locationCode && s.locationCode !== f.locationCode) return false;
+    if (customer && !customerSees_(user, s.locationCode)) return false;
     if (f.typeCode && s.typeCode !== f.typeCode) return false;
     if (f.status && s.status !== f.status) return false;
     if (f.result && s.finalResult !== f.result) return false;
@@ -1373,11 +1456,15 @@ function actListSamples_(p) {
     return a._row < b._row ? 1 : -1;
   });
   var limit = Math.min(Number(f.limit) || 500, 3000);
-  return { total: list.length, rows: samplesAt_(list.slice(0, limit)).map(publicSample_) };
+  return { total: list.length, rows: samplesAt_(list.slice(0, limit)).map(customer ? customerSample_ : publicSample_) };
 }
 
-function actGetSample_(p) {
+function actGetSample_(p, user) {
   var s = sampleByCode_(p.code);
+  if (user && isCustomer_(user)) {
+    if (s.status !== STATUS.REPORTED || !customerSees_(user, s.locationCode)) throw new Error('Sample ' + p.code + ' not found.');
+    return { sample: customerSample_(s), results: [], specs: [], audit: [], customer: true };
+  }
   var auditRows = readColumns_('Audit', ['Sample Code']).filter(function (a) { return a['Sample Code'] === s.code; })
     .map(function (a) { return a._row; });
   var got = readRows_('Audit', auditRows);
@@ -1668,7 +1755,9 @@ function actReopen_(p, user) {
 // Reports
 // ======================================================================================
 function actSummary_(p) {
-  var range = p.kind === 'custom' ? Lib.customRange(p.from, p.to) : Lib.periodRange(p.kind || 'daily', p.date || today_());
+  var range = p.kind === 'custom' ? Lib.customRange(p.from, p.to)
+    : p.kind === 'fy' ? Lib.fyRange(p.date || today_(), num_(setting_('Financial Year Start Month')) || 4)
+    : Lib.periodRange(p.kind || 'daily', p.date || today_());
   var today = today_();
   var key = ['sum', version_('DATA_VERSION'), version_('MASTERS_VERSION'), p.kind || 'daily', range.from, range.to, today, props_().SPREADSHEET_ID || ''].join(':');
   return cached_(key, 300, function () { return summary_(range, today); });
@@ -1697,9 +1786,13 @@ function summary_(range, today) {
   return s;
 }
 
-function actRegister_(p) {
+function actRegister_(p, user) {
   var m = getMasters_();
-  var listed = actListSamples_(Object.assign({}, p, { limit: 3000 }));
+  var listed = actListSamples_(Object.assign({}, p, { limit: 3000 }), user);
+  if (user && isCustomer_(user)) {
+    listed.rows.forEach(function (s) { s.values = {}; });
+    return { total: listed.total, params: [], rows: listed.rows, customer: true };
+  }
   var res = resultsFor_(listed.rows.map(function (s) { return s.code; }));
   var used = {};
   listed.rows.forEach(function (s) { (res[s.code] || []).forEach(function (r) { used[r['Parameter Code']] = r.Parameter; }); });
@@ -1852,7 +1945,7 @@ function actUserList_() {
     rows: readTable_('Users').rows.map(function (r) {
       return {
         username: r.Username, fullName: r['Full Name'], email: r.Email, roles: parseRoles_(r.Roles), active: active_(r),
-        mustChange: yes_(r['Must Change Password']), lastLogin: r['Last Login']
+        mustChange: yes_(r['Must Change Password']), lastLogin: r['Last Login'], locations: parseLocations_(r.Locations)
       };
     })
   };
@@ -1867,25 +1960,41 @@ function actUserSave_(p, user) {
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Email looks invalid.');
   var roles = (p.roles || []).filter(function (r) { return ROLES.indexOf(r) >= 0; });
   if (!roles.length) throw new Error('Choose at least one role.');
+  var locations = '';
+  if (roles.indexOf('Customer') >= 0) {
+    if (roles.length > 1) throw new Error('Customer cannot be combined with other roles.');
+    var picked = (p.locations || []).map(function (c) { return String(c).trim().toUpperCase(); }).filter(String);
+    if (picked.indexOf('*') >= 0 || picked.indexOf('ALL') >= 0) locations = 'ALL';
+    else {
+      var known = getMasters_().locations.map(function (l) { return String(l.Code).toUpperCase(); });
+      var bad = picked.filter(function (c) { return known.indexOf(c) < 0; });
+      if (bad.length) throw new Error('Unknown location code(s): ' + bad.join(', '));
+      if (!picked.length) throw new Error('Choose the locations this customer may see.');
+      locations = picked.join(', ');
+    }
+  }
   var active = !!p.active;
   return withLock_(function () {
+    ensureSheet_(ss_(), 'Users'); // adds the Locations column to older sheets
+    dropTableCache_('Users');
     var row = userRow_(username);
     if (p.isNew) {
       if (row) throw new Error('Username already exists.');
       var pwd = tempPassword_();
-      createUser_({ username: username, fullName: fullName, email: email, roles: roles, active: active }, pwd);
-      audit_(user.username, 'User added', '', username + ' (' + roles.join(', ') + ')');
+      createUser_({ username: username, fullName: fullName, email: email, roles: roles, active: active, locations: locations }, pwd);
+      audit_(user.username, 'User added', '', username + ' (' + roles.join(', ') + (locations ? '; locations: ' + locations : '') + ')');
       return { tempPassword: pwd };
     }
     if (!row) throw new Error('User not found.');
     if (username === user.username && (!active || roles.indexOf('Admin') < 0)) throw new Error('You cannot remove your own Admin role or deactivate yourself.');
-    var before = row.Roles + (active_(row) ? '' : ' (inactive)');
+    var before = row.Roles + (row.Locations ? ' [' + row.Locations + ']' : '') + (active_(row) ? '' : ' (inactive)');
     row['Full Name'] = fullName;
     row.Email = email;
     row.Roles = roles.join(', ');
     row.Active = active ? 'Yes' : 'No';
+    row.Locations = locations;
     updateRows_('Users', [row]);
-    audit_(user.username, 'User edited', '', username + ': ' + before + ' → ' + row.Roles + (active ? '' : ' (inactive)'));
+    audit_(user.username, 'User edited', '', username + ': ' + before + ' → ' + row.Roles + (locations ? ' [' + locations + ']' : '') + (active ? '' : ' (inactive)'));
     return {};
   });
 }
@@ -1915,6 +2024,8 @@ function actSettingsSave_(p, user) {
   var hours = num_(next['Session Hours']);
   if (hours === null || hours <= 0 || hours > 6) errors.push('Session Hours must be between 0.25 and 6.');
   if (!/^[A-Za-z_]+(\/[A-Za-z_+\-]+)+$/.test(next.Timezone || '')) errors.push('Timezone is not valid (e.g. Asia/Kolkata).');
+  var fyMonth = num_(next['Financial Year Start Month']);
+  if (fyMonth === null || fyMonth < 1 || fyMonth > 12 || Math.floor(fyMonth) !== fyMonth) errors.push('Financial Year Start Month must be a month number 1–12 (4 = April).');
   if (errors.length) throw new Error(errors.join('\n'));
   return withLock_(function () {
     var rows = readTable_('Settings').rows;
@@ -2249,6 +2360,19 @@ var Lib = (function () {
     throw new Error('Unknown period type: ' + kind);
   }
 
+  /** Financial year containing dateStr; startMonth 1–12 (4 = April, India). */
+  function fyRange(dateStr, startMonth) {
+    if (!isIsoDate(dateStr)) throw new Error('Invalid date: ' + dateStr);
+    startMonth = Math.floor(Number(startMonth));
+    if (!(startMonth >= 1 && startMonth <= 12)) startMonth = 4;
+    var y = +dateStr.slice(0, 4), m = +dateStr.slice(5, 7);
+    var startYear = m >= startMonth ? y : y - 1;
+    var from = startYear + '-' + pad(startMonth, 2) + '-01';
+    var to = addDays((startYear + 1) + '-' + pad(startMonth, 2) + '-01', -1);
+    var label = startMonth === 1 ? 'FY ' + startYear : 'FY ' + startYear + '-' + String(startYear + 1).slice(2);
+    return { kind: 'fy', from: from, to: to, label: label };
+  }
+
   function customRange(from, to) {
     if (!isIsoDate(from) || !isIsoDate(to)) throw new Error('Choose a valid From and To date.');
     if (to < from) throw new Error('"To" date is before "From" date.');
@@ -2578,6 +2702,7 @@ var Lib = (function () {
   }
 
   return {
+    fyRange: fyRange,
     pad: pad, str: str, toNumber: toNumber, roundSig: roundSig, splitList: splitList,
     isIsoDate: isIsoDate, addDays: addDays, diffDays: diffDays, weekday: weekday,
     formatDate: formatDate, monthLabel: monthLabel, periodRange: periodRange, customRange: customRange,

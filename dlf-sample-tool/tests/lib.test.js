@@ -134,3 +134,12 @@ test('summarize', () => {
   assert.equal(r.daily[2].reported, 1); // 11th
   assert.deepEqual(r.overdue.map((x) => x.code), ['6']);
 });
+
+test('financial year range', () => {
+  const { fyRange } = require('../src/Lib.gs');
+  assert.deepEqual(fyRange('2026-12-02', 4), { kind: 'fy', from: '2026-04-01', to: '2027-03-31', label: 'FY 2026-27' });
+  assert.deepEqual(fyRange('2026-03-31', 4), { kind: 'fy', from: '2025-04-01', to: '2026-03-31', label: 'FY 2025-26' });
+  assert.deepEqual(fyRange('2026-04-01', 4), { kind: 'fy', from: '2026-04-01', to: '2027-03-31', label: 'FY 2026-27' });
+  assert.deepEqual(fyRange('2026-06-15', 1), { kind: 'fy', from: '2026-01-01', to: '2026-12-31', label: 'FY 2026' });
+  assert.equal(fyRange('2026-06-15', 'x').from, '2026-04-01', 'bad month falls back to April');
+});

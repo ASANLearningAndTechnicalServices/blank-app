@@ -249,6 +249,54 @@ async function shot(page, name) {
     await page.click('#modal-body [data-action=close-modal]');
     step('user created with one-time password');
 
+    // ---- Customer: added by admin with one location, sees only completed samples and a pass/fail dashboard
+    await page.click('#nav button[data-view=users]');
+    await page.click('#us-add');
+    await page.fill('#ue-form [name=username]', 'club_a');
+    await page.fill('#ue-form [name=fullName]', 'Club A Manager');
+    assert.equal(await page.isVisible('#ue-locs'), false, 'locations only shown for customers');
+    await page.check('#ue-form input[value=Customer]');
+    assert.equal(await page.isVisible('#ue-locs'), true);
+    await page.check('#ue-form input[name=loc][value=A]');
+    await shot(page, '14-add-customer');
+    await page.click('#ue-save');
+    await page.waitForSelector('.temp-pass');
+    const custTemp = (await page.textContent('.temp-pass')).trim();
+    await page.click('#modal-body [data-action=close-modal]');
+    await page.waitForSelector('td:has-text("(A)")');
+    const cust = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    cust.on('pageerror', (e) => errors.push('pageerror(customer): ' + e.message));
+    cust.on('dialog', (d) => d.accept());
+    await cust.goto(url);
+    await cust.fill('#lg-user', 'club_a');
+    await cust.fill('#lg-pass', custTemp);
+    await cust.click('#lg-btn');
+    await cust.waitForSelector('#pw-form');
+    await cust.fill('#pw-cur', custTemp);
+    await cust.fill('#pw-new', 'ClubPass123');
+    await cust.fill('#pw-new2', 'ClubPass123');
+    await cust.click('#pw-btn');
+    await cust.waitForSelector('#nav button.active');
+    assert.deepEqual(await cust.locator('#nav button').allTextContents(), ['Dashboard', 'Samples'], 'customer sees only Dashboard and Samples');
+    await cust.waitForSelector('h2:has-text("Completed samples")');
+    const custCards = await cust.locator('#main .cards').first().locator('.v').allTextContents();
+    assert.equal(custCards.length, 3, 'completed / pass / fail');
+    assert.equal(Number(custCards[0]), Number(custCards[1]) + Number(custCards[2]));
+    await shot(cust, '15-customer-dashboard');
+    await cust.locator('#main .card.click').first().click();
+    await cust.waitForSelector('#sm-out table');
+    const custRows = await cust.locator('#sm-out tbody tr').count();
+    assert.equal(custRows, Number(custCards[0]), 'list matches the dashboard figure');
+    assert.equal(await cust.locator('#sm-out tbody tr .badge:has-text("Reported")').count(), custRows, 'only completed samples');
+    assert.equal(await cust.locator('#sm-form [name=status]').count(), 0);
+    await shot(cust, '16-customer-samples');
+    await cust.locator('#sm-out tbody tr').first().click();
+    await cust.waitForSelector('#modal-body .kv');
+    assert.equal(await cust.locator('#modal-body [data-a]').count(), 0, 'no edit/reject/report buttons');
+    assert.doesNotMatch(await cust.textContent('#modal-body'), /Concerned person|Results/);
+    await cust.close();
+    step('customer: own completed samples and pass/fail dashboard only');
+
     // ---- Settings preview
     await page.click('#nav button[data-view=settings]');
     await page.waitForSelector('#st-ex');

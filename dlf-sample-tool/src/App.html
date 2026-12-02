@@ -110,6 +110,8 @@
     return late ? '<span class="badge overdue">' + esc(fmtDate(s.dueDate)) + '</span>' : esc(fmtDate(s.dueDate));
   }
 
+  function isCustomer() { return !!(S.init && S.init.user.customer); }
+
   function can(roles) {
     if (!roles) return true;
     var r = S.init.user.roles;
@@ -244,7 +246,7 @@
     { id: 'samples', label: 'Samples', roles: null, render: viewSamples },
     { id: 'results', label: 'Results Entry', roles: ['Analyst'], render: viewResults },
     { id: 'review', label: 'Review', roles: ['Reviewer'], render: viewReview, when: function () { return S.init.settings.requireReview; } },
-    { id: 'reports', label: 'Reports', roles: null, render: viewReports },
+    { id: 'reports', label: 'Reports', roles: null, render: viewReports, when: function () { return !isCustomer(); } },
     { id: 'masters', label: 'Masters', roles: ['Admin'], render: viewMasters },
     { id: 'users', label: 'Users', roles: ['Admin'], render: viewUsers },
     { id: 'settings', label: 'Settings', roles: ['Admin'], render: viewSettings }
@@ -303,6 +305,7 @@
 
   // ===================================================================== dashboard
   function viewDashboard(main) {
+    if (isCustomer()) return viewCustomerDashboard(main);
     return call('dashboard').then(function (d) {
       var card = function (label, value, cls, target) {
         return '<div class="card ' + (cls || '') + (target ? ' click' : '') + '"' + (target ? ' data-go="' + esc(JSON.stringify(target)) + '"' : '') +
@@ -334,6 +337,41 @@
           go(g.view, g.state);
         });
       });
+    });
+  }
+
+  /** Customers: completed samples of their locations, pass and fail, this month and this financial year. */
+  function viewCustomerDashboard(main) {
+    return call('dashboard').then(function (d) {
+      var card = function (label, value, cls, target) {
+        return '<div class="card ' + (cls || '') + (target ? ' click' : '') + '"' + (target ? ' data-go="' + esc(JSON.stringify(target)) + '"' : '') +
+          '><div class="k">' + esc(label) + '</div><div class="v">' + esc(value) + '</div></div>';
+      };
+      var monthFrom = d.today.slice(0, 8) + '01';
+      var block = function (title, o, from, to) {
+        return '<div class="panel-head"><h3>' + esc(title) + '</h3></div><div class="cards">' +
+          card('Completed samples', o.completed, '', { view: 'samples', state: { from: from, to: to, result: '' } }) +
+          card('Pass', o.pass, 'pass', { view: 'samples', state: { from: from, to: to, result: 'Pass' } }) +
+          card('Fail', o.fail, o.fail ? 'fail' : '', { view: 'samples', state: { from: from, to: to, result: 'Fail' } }) + '</div>';
+      };
+      main.innerHTML =
+        '<div class="panel-head"><h2>Completed samples</h2><span class="muted small">Samples are counted by sampling date. Click a figure to see the samples.</span></div>' +
+        block('This month', d.month, monthFrom, d.today) +
+        block(d.fy.label + ' (' + fmtDate(d.fy.from) + ' – ' + fmtDate(d.fy.to) + ')', d.year, d.fy.from, d.fy.to) +
+        '<div class="panel"><h3>By location</h3>' + (d.byLocation.length ?
+          '<div class="table-wrap"><table><thead><tr><th>Location</th><th class="num">This month: pass</th><th class="num">fail</th><th class="num">' + esc(d.fy.label) + ': pass</th><th class="num">fail</th></tr></thead><tbody>' +
+          d.byLocation.map(function (l) {
+            return '<tr><td>' + esc(l.name) + ' (' + esc(l.code) + ')</td><td class="num">' + l.month.pass + '</td><td class="num">' + l.month.fail + '</td><td class="num">' + l.year.pass + '</td><td class="num">' + l.year.fail + '</td></tr>';
+          }).join('') + '</tbody></table></div>' : '<div class="empty">No completed samples this financial year.</div>') + '</div>' +
+        (d.recentFailed.length ? '<div class="panel"><h3>Recent failed samples</h3><div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Sampled</th><th>Location</th><th>Sample</th></tr></thead><tbody>' +
+          d.recentFailed.map(function (s) {
+            return '<tr class="clickable" data-code="' + esc(s.code) + '"><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) + '</td><td>' + esc(s.locationName) +
+              '</td><td>' + esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + ': ' + esc(s.details) + '</td></tr>';
+          }).join('') + '</tbody></table></div></div>' : '');
+      $$('[data-go]', main).forEach(function (el) {
+        el.addEventListener('click', function () { var g = JSON.parse(el.getAttribute('data-go')); go(g.view, g.state); });
+      });
+      $$('tr[data-code]', main).forEach(function (tr) { tr.addEventListener('click', function () { openSample(tr.getAttribute('data-code')); }); });
     });
   }
 
@@ -513,21 +551,21 @@
   function viewSamples(main, st) {
     if (st.from === undefined) { st.from = addDays(today(), -30); st.to = today(); }
     main.innerHTML =
-      '<div class="panel no-print"><div class="panel-head"><h2>Samples</h2></div><form id="sm-form" class="grid">' +
+      '<div class="panel no-print"><div class="panel-head"><h2>' + (isCustomer() ? 'Completed samples' : 'Samples') + '</h2></div><form id="sm-form" class="grid">' +
       field('Booked from', '<input type="date" name="from" value="' + esc(st.from || '') + '">') +
       field('Booked to', '<input type="date" name="to" value="' + esc(st.to || '') + '">') +
       field('Location', '<select name="locationCode">' + options(allLocOptions(), st.locationCode, 'All') + '</select>') +
       field('Sample type', '<select name="typeCode">' + options(allTypeOptions(), st.typeCode, 'All') + '</select>') +
-      field('Status', '<select name="status">' + options(STATUSES.map(function (s) { return { value: s, label: s === 'Booked' ? 'Awaiting results' : s === 'Results Entered' ? 'Awaiting review' : s }; }), st.status, 'All') + '</select>') +
+      (isCustomer() ? '' : field('Status', '<select name="status">' + options(STATUSES.map(function (s) { return { value: s, label: s === 'Booked' ? 'Awaiting results' : s === 'Results Entered' ? 'Awaiting review' : s }; }), st.status, 'All') + '</select>')) +
       field('Result', '<select name="result">' + options(['Pass', 'Fail'], st.result, 'All') + '</select>') +
       field('Search', '<input type="text" name="q" value="' + esc(st.q || '') + '" placeholder="Code, details, booking ID…">') +
-      field('Only overdue', '<label class="check"><input type="checkbox" name="overdue"' + (st.overdue ? ' checked' : '') + '> Past due date, not reported</label>') +
+      (isCustomer() ? '' : field('Only overdue', '<label class="check"><input type="checkbox" name="overdue"' + (st.overdue ? ' checked' : '') + '> Past due date, not reported</label>')) +
       '</form><div class="actions"><button class="btn primary" id="sm-go">Search</button><button class="btn" id="sm-csv">Export CSV</button></div></div>' +
       '<div id="sm-out"><div class="panel empty">Choose filters and press <b>Search</b>.</div></div>';
     var form = $('#sm-form', main);
     var read = function () {
-      ['from', 'to', 'locationCode', 'typeCode', 'status', 'result', 'q'].forEach(function (k) { st[k] = form.elements[k].value; });
-      st.overdue = form.elements.overdue.checked;
+      ['from', 'to', 'locationCode', 'typeCode', 'status', 'result', 'q'].forEach(function (k) { st[k] = form.elements[k] ? form.elements[k].value : ''; });
+      st.overdue = form.elements.overdue ? form.elements.overdue.checked : false;
     };
     var search = function (btn) {
       read();
@@ -592,11 +630,11 @@
         kv('Sample', esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + '<br>' + esc(s.details)) +
         kv('Quantity / packaging', esc(s.quantity + ' ' + s.unit) + ' · ' + esc(s.packaging)) +
         (s.batchNo || s.mfgDate || s.expDate ? kv('Batch / Mfg / Exp', esc([s.batchNo, fmtDate(s.mfgDate), fmtDate(s.expDate)].filter(String).join(' · '))) : '') +
-        kv('Concerned person', esc(s.concernedPerson) + (s.mobile ? ' · ' + esc(s.mobile) : '')) +
+        (d.customer ? '' : kv('Concerned person', esc(s.concernedPerson) + (s.mobile ? ' · ' + esc(s.mobile) : ''))) +
         kv('Collected by', esc(s.collectedBy)) +
         kv('Due date', dueCell(s)) +
         (s.bookingRemarks ? kv('Booking remarks', esc(s.bookingRemarks)) : '') +
-        (s.reportingDate ? kv('Reported', esc(fmtDate(s.reportingDate)) + ' by ' + esc(s.reviewedBy)) : '') +
+        (s.reportingDate ? kv('Reported', esc(fmtDate(s.reportingDate)) + (s.reviewedBy ? ' by ' + esc(s.reviewedBy) : '')) : '') +
         (s.overrideReason ? kv('Result changed because', esc(s.overrideReason)) : '') +
         (s.reviewNote ? kv('Review note', esc(s.reviewNote)) : '') +
         (s.rejectReason ? kv('Rejected because', esc(s.rejectReason)) : '') +
@@ -609,10 +647,14 @@
           }).join('') + '</tbody></table></div>';
       }
       var acts = [];
-      if (s.status === 'Booked' && can(['Booking'])) acts.push('<button class="btn" data-a="edit">Edit booking</button>');
-      if (isOpen(s) && can(['Booking', 'Analyst', 'Reviewer'])) acts.push('<button class="btn danger" data-a="reject">Reject sample</button>');
-      if ((s.status === 'Reported' || s.status === 'Rejected') && can(['Admin'])) acts.push('<button class="btn" data-a="reopen">Reopen</button>');
-      if (s.status !== 'Rejected') acts.push('<button class="btn" data-a="report">Test report (booking)</button>');
+      if (d.customer) {
+        html += '<p class="small muted" style="margin-top:12px">The signed test report is sent to you by the laboratory.</p>';
+      } else if (s.status === 'Booked' && can(['Booking'])) acts.push('<button class="btn" data-a="edit">Edit booking</button>');
+      if (!d.customer) {
+        if (isOpen(s) && can(['Booking', 'Analyst', 'Reviewer'])) acts.push('<button class="btn danger" data-a="reject">Reject sample</button>');
+        if ((s.status === 'Reported' || s.status === 'Rejected') && can(['Admin'])) acts.push('<button class="btn" data-a="reopen">Reopen</button>');
+        if (s.status !== 'Rejected') acts.push('<button class="btn" data-a="report">Test report (booking)</button>');
+      }
       html += '<div class="actions">' + acts.join('') + '</div>';
       if (d.audit.length) {
         html += '<details style="margin-top:12px"><summary class="muted">History (' + d.audit.length + ')</summary><div class="table-wrap" style="margin-top:8px"><table><tbody>' +
@@ -620,7 +662,7 @@
           '</tbody></table></div></details>';
       }
       body.innerHTML = html;
-      var done = function (msg) { toast(msg, 'success'); closeModal(); if (onChange) onChange(); else if (S.view === 'samples') go('samples'); };
+      var done = function (msg) { toast(msg, 'success'); closeModal(); if (onChange) onChange(); else if (S.view === 'samples') go('samples', {}); };
       var b;
       if ((b = $('[data-a=edit]', body))) b.addEventListener('click', function () { editSample(s, done); });
       if ((b = $('[data-a=reject]', body))) b.addEventListener('click', function () { rejectSample(s, done); });
@@ -899,14 +941,14 @@
     st.from = st.from || addDays(today(), -6);
     st.to = st.to || today();
     body.innerHTML = '<div class="panel no-print"><div class="panel-head"><h2>Summary</h2></div><div class="grid">' +
-      field('Period', '<select id="su-kind">' + options([{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly (Mon–Sun)' }, { value: 'monthly', label: 'Monthly' }, { value: 'yearly', label: 'Yearly' }, { value: 'custom', label: 'Custom range' }], st.kind) + '</select>') +
+      field('Period', '<select id="su-kind">' + options([{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly (Mon–Sun)' }, { value: 'monthly', label: 'Monthly' }, { value: 'fy', label: 'Financial year' }, { value: 'yearly', label: 'Calendar year' }, { value: 'custom', label: 'Custom range' }], st.kind) + '</select>') +
       '<div id="su-dates" class="grid" style="grid-column: span 2"></div></div>' +
       '<div class="actions"><button class="btn primary" id="su-go">Show summary</button><button class="btn" id="su-print">Print</button><button class="btn" id="su-csv">Export CSV</button></div></div>' +
       '<div id="su-out"></div>';
     var dates = function () {
       $('#su-dates', body).innerHTML = st.kind === 'custom'
         ? field('From', '<input type="date" id="su-from" value="' + esc(st.from) + '">') + field('To', '<input type="date" id="su-to" value="' + esc(st.to) + '">')
-        : field(st.kind === 'daily' ? 'Date' : st.kind === 'weekly' ? 'Any date in the week' : st.kind === 'yearly' ? 'Any date in the year' : 'Any date in the month', '<input type="date" id="su-date" value="' + esc(st.date) + '">');
+        : field(st.kind === 'daily' ? 'Date' : st.kind === 'weekly' ? 'Any date in the week' : st.kind === 'yearly' || st.kind === 'fy' ? 'Any date in the year' : 'Any date in the month', '<input type="date" id="su-date" value="' + esc(st.date) + '">');
     };
     dates();
     $('#su-kind', body).addEventListener('change', function () { st.kind = this.value; dates(); });
@@ -1151,10 +1193,12 @@
   function viewUsers(main) {
     return call('userList').then(function (d) {
       main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Users</h2><button class="btn primary" id="us-add">+ Add user</button></div>' +
-        '<div class="callout small">Roles — <b>Booking</b>: create/edit bookings · <b>Analyst</b>: enter results · <b>Reviewer</b>: approve results · <b>Viewer</b>: dashboards and reports only · <b>Admin</b>: everything, including masters, users and settings.</div>' +
+        '<div class="callout small">Roles — <b>Booking</b>: create/edit bookings · <b>Analyst</b>: enter results · <b>Reviewer</b>: approve results · <b>Viewer</b>: dashboards and reports only · <b>Admin</b>: everything, including masters, users and settings · ' +
+        '<b>Customer</b>: only completed samples of their own locations and a pass/fail dashboard; no result values and no reports.</div>' +
         '<div class="table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Roles</th><th>Active</th><th>Last sign-in</th><th></th></tr></thead><tbody>' +
         d.rows.map(function (u, i) {
-          return '<tr' + (u.active ? '' : ' style="opacity:.5"') + '><td class="mono">' + esc(u.username) + '</td><td>' + esc(u.fullName) + '</td><td>' + esc(u.email) + '</td><td>' + esc(u.roles.join(', ')) +
+          var where = u.roles.indexOf('Customer') >= 0 ? ' <span class="small muted">(' + (u.locations.indexOf('*') >= 0 ? 'all locations' : esc(u.locations.join(', ') || 'no locations')) + ')</span>' : '';
+          return '<tr' + (u.active ? '' : ' style="opacity:.5"') + '><td class="mono">' + esc(u.username) + '</td><td>' + esc(u.fullName) + '</td><td>' + esc(u.email) + '</td><td>' + esc(u.roles.join(', ')) + where +
             '</td><td>' + (u.active ? 'Yes' : 'No') + '</td><td class="nowrap">' + esc(fmtDate(u.lastLogin)) + (u.mustChange ? ' <span class="badge Review">temp password</span>' : '') +
             '</td><td class="nowrap"><button class="btn small" data-e="' + i + '">Edit</button> <button class="btn small" data-r="' + i + '">Reset password</button></td></tr>';
         }).join('') + '</tbody></table></div></div>';
@@ -1177,7 +1221,8 @@
 
   function editUser(d, u) {
     var isNew = !u;
-    u = u || { username: '', fullName: '', email: '', roles: [], active: true };
+    u = u || { username: '', fullName: '', email: '', roles: [], active: true, locations: [] };
+    var allLocs = u.locations.indexOf('*') >= 0;
     var body = openModal(isNew ? 'Add user' : 'Edit ' + u.username, '<form id="ue-form"><div class="grid">' +
       field('Username', '<input type="text" name="username" value="' + esc(u.username) + '"' + (isNew ? '' : ' disabled') + ' autocapitalize="none">', { req: true, help: 'Lowercase letters, digits, dot, dash or underscore.' }) +
       field('Full name', '<input type="text" name="fullName" value="' + esc(u.fullName) + '">', { req: true }) +
@@ -1185,13 +1230,20 @@
       field('Active', '<select name="active">' + options(['Yes', 'No'], u.active ? 'Yes' : 'No') + '</select>') +
       '</div><div class="field" style="margin-top:12px"><label class="req">Roles</label><div style="display:flex;flex-wrap:wrap;gap:14px">' +
       d.roles.map(function (r) { return '<label class="check"><input type="checkbox" name="role" value="' + esc(r) + '"' + (u.roles.indexOf(r) >= 0 ? ' checked' : '') + '> ' + esc(r) + '</label>'; }).join('') +
+      '</div></div><div class="field" id="ue-locs" style="margin-top:12px"><label class="req">Locations this customer may see</label><div style="display:flex;flex-wrap:wrap;gap:14px">' +
+      '<label class="check"><input type="checkbox" name="loc" value="*"' + (allLocs ? ' checked' : '') + '> <b>All locations</b></label>' +
+      L().allLocations.map(function (l) { return '<label class="check"><input type="checkbox" name="loc" value="' + esc(l.code) + '"' + (!allLocs && u.locations.indexOf(l.code) >= 0 ? ' checked' : '') + '> ' + esc(l.name) + ' (' + esc(l.code) + ')</label>'; }).join('') +
       '</div></div><div class="actions"><button class="btn primary" type="submit" id="ue-save">Save</button></div></form>');
+    var showLocs = function () { $('#ue-locs', body).style.display = $$('input[name=role]', body).some(function (x) { return x.checked && x.value === 'Customer'; }) ? '' : 'none'; };
+    $$('input[name=role]', body).forEach(function (x) { x.addEventListener('change', showLocs); });
+    showLocs();
     $('#ue-form', body).addEventListener('submit', function (e) {
       e.preventDefault();
       var f = e.target.elements;
       var roles = $$('input[name=role]', body).filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
       run($('#ue-save', body), function () {
-        return call('userSave', { username: isNew ? f.username.value : u.username, fullName: f.fullName.value, email: f.email.value, roles: roles, active: f.active.value === 'Yes', isNew: isNew })
+        var locs = $$('input[name=loc]', body).filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
+        return call('userSave', { username: isNew ? f.username.value : u.username, fullName: f.fullName.value, email: f.email.value, roles: roles, locations: locs, active: f.active.value === 'Yes', isNew: isNew })
           .then(function (r) {
             if (r.tempPassword) showTempPassword(f.username.value.trim().toLowerCase(), r.tempPassword); else closeModal();
             toast('User saved.', 'success');
