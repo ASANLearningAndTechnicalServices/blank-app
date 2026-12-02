@@ -55,6 +55,16 @@ var SHEETS = {
   Counters: { cols: ['Key', 'Value'], hidden: true }
 };
 
+/** Finished samples from past financial years are moved to these tabs (same columns as the live tab). */
+var ARCHIVE_TABS = { Samples: 'Samples Archive', Results: 'Results Archive', Audit: 'Audit Archive' };
+
+/** Column definition for a tab, archive tabs included. */
+function defOf_(name) {
+  if (SHEETS[name]) return SHEETS[name];
+  for (var k in ARCHIVE_TABS) if (ARCHIVE_TABS[k] === name) return SHEETS[k];
+  return {};
+}
+
 /** Sample sheet header ↔ JS property names used by the browser. */
 var SAMPLE_FIELDS = [
   ['code', 'Sample Code'], ['bookingId', 'Booking ID'], ['bookingDate', 'Booking Date'], ['locationCode', 'Location Code'],
@@ -254,7 +264,9 @@ var ACTIONS = {
   settingsGet: { roles: ['Admin'], fn: actSettingsGet_ },
   settingsSave: { roles: ['Admin'], fn: actSettingsSave_ },
   importLegacyLocations: { roles: ['Admin'], fn: actImportLegacyLocations_ },
-  importLegacyHistory: { roles: ['Admin'], fn: actImportLegacyHistory_ }
+  importLegacyHistory: { roles: ['Admin'], fn: actImportLegacyHistory_ },
+  archivePreview: { roles: ['Admin'], fn: actArchivePreview_ },
+  archiveRun: { roles: ['Admin'], fn: actArchiveRun_ }
 };
 
 // ======================================================================================
@@ -460,7 +472,8 @@ function cached_(key, seconds, compute) {
   return value;
 }
 
-var VERSIONED_TABS = { Samples: 'DATA_VERSION', Results: 'DATA_VERSION', Users: 'USERS_VERSION', Settings: 'SETTINGS_VERSION' };
+var VERSIONED_TABS = { Samples: 'DATA_VERSION', Results: 'DATA_VERSION', 'Samples Archive': 'DATA_VERSION', 'Results Archive': 'DATA_VERSION',
+  Users: 'USERS_VERSION', Settings: 'SETTINGS_VERSION' };
 
 /** Called after every write to a tab: drops this request's copies and invalidates cached summaries. */
 function changed_(name) {
@@ -471,6 +484,7 @@ function changed_(name) {
 
 function dropTableCache_(name) {
   if (REQ_.info) delete REQ_.info[name];
+  if (name === ARCHIVE_TABS.Samples || name === ARCHIVE_TABS.Results) { REQ_.sidx = null; REQ_.arowOf = null; REQ_.aresRows = null; }
   if (name === 'Samples') { REQ_.samples = null; REQ_.sidx = null; REQ_.rowOf = null; }
   if (name === 'Results') { REQ_.results = null; REQ_.resRows = null; }
 }
@@ -479,6 +493,8 @@ function dropTableCache_(name) {
 function dropDataCache_() {
   dropTableCache_('Samples');
   dropTableCache_('Results');
+  dropTableCache_(ARCHIVE_TABS.Samples);
+  dropTableCache_(ARCHIVE_TABS.Results);
 }
 
 function ss_() {
@@ -552,7 +568,7 @@ function formatFor_(type) {
 
 /** Reads a whole tab as objects keyed by header. Each object gets _row (sheet row number). */
 function readTable_(name) {
-  var def = SHEETS[name] || {};
+  var def = defOf_(name);
   var sh = sheet_(name);
   var lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
   var out = { headers: [], rows: [] };
@@ -596,7 +612,7 @@ function info_(name) {
  * fetched together. Returns objects with _row; rows where every read column is empty are skipped.
  */
 function readColumns_(name, wanted, firstRow, lastRow) {
-  var info = info_(name), def = SHEETS[name] || {}, tz = tz_();
+  var info = info_(name), def = defOf_(name), tz = tz_();
   var first = Math.max(2, firstRow || 2), last = Math.min(info.lastRow, lastRow || info.lastRow);
   if (last < first) return [];
   var idx = [];
@@ -625,7 +641,7 @@ function readColumns_(name, wanted, firstRow, lastRow) {
 
 /** Full rows for the given sheet row numbers, read in as few blocks as practical. Returns { row: object }. */
 function readRows_(name, rowNumbers) {
-  var info = info_(name), def = SHEETS[name] || {}, tz = tz_();
+  var info = info_(name), def = defOf_(name), tz = tz_();
   var seen = {}, rows = [];
   rowNumbers.forEach(function (r) { if (r >= 2 && r <= info.lastRow && !seen[r]) { seen[r] = true; rows.push(r); } });
   rows.sort(function (a, b) { return a - b; });
@@ -647,7 +663,7 @@ function readRows_(name, rowNumbers) {
 }
 
 function rowArrays_(name, headers, objs) {
-  var def = SHEETS[name] || {};
+  var def = defOf_(name);
   var tz = tz_();
   var values = [], formats = [];
   objs.forEach(function (o) {
@@ -703,10 +719,17 @@ function deleteRows_(name, rowNumbers) {
   while (i < rows.length) {
     var end = rows[i], start = end;
     while (i + 1 < rows.length && rows[i + 1] === start - 1) { i++; start = rows[i]; }
-    sh.deleteRows(start, end - start + 1);
+    safeDeleteRows_(sh, start, end - start + 1);
     i++;
   }
   changed_(name);
+}
+
+/** Sheets refuses to delete every row below the header, so keep one spare empty row at the bottom. */
+function safeDeleteRows_(sh, start, count) {
+  if (count <= 0) return;
+  if (sh.getMaxRows() - count <= 1) sh.insertRowAfter(sh.getMaxRows());
+  sh.deleteRows(start, count);
 }
 
 function withLock_(fn) {
@@ -1051,7 +1074,8 @@ function init_(user) {
     settings: {
       labName: setting_('Lab Name'), reportTitle: setting_('Report Title'), reportFooter: setting_('Report Footer'),
       requireReview: yes_(setting_('Require Review')), maxBackdateDays: num_(setting_('Max Backdate Days')) || 0,
-      codeTemplate: setting_('Sample Code Template'), today: today_(), fyStartMonth: num_(setting_('Financial Year Start Month')) || 4
+      codeTemplate: setting_('Sample Code Template'), today: today_(), fyStartMonth: num_(setting_('Financial Year Start Month')) || 4,
+      archivedBefore: archivedBefore_()
     },
     lists: {
       locations: act(m.locations).map(function (l) {
@@ -1082,7 +1106,7 @@ function actDashboard_(p, user) {
     return cached_('cdash:' + version_('DATA_VERSION') + ':' + version_('MASTERS_VERSION') + ':' + today + ':' + user.locations.join(',') + ':' + (props_().SPREADSHEET_ID || ''), 300,
       function () { return customerDashboard_(user, today); });
   }
-  return cached_('dash:' + version_('DATA_VERSION') + ':' + today + ':' + (props_().SPREADSHEET_ID || ''), 300, function () { return dashboard_(today); });
+  return cached_('dash:' + version_('DATA_VERSION') + ':' + version_('SETTINGS_VERSION') + ':' + today + ':' + (props_().SPREADSHEET_ID || ''), 300, function () { return dashboard_(today); });
 }
 
 function dashboard_(today) {
@@ -1090,9 +1114,12 @@ function dashboard_(today) {
   var month = today.slice(0, 7);
   var out = {
     today: today, bookedToday: 0, reportedToday: 0, pendingResults: 0, awaitingReview: 0, overdue: 0, dueToday: 0,
-    monthBooked: 0, monthPass: 0, monthFail: 0, pendingByType: {}
+    monthBooked: 0, monthPass: 0, monthFail: 0, pendingByType: {},
+    // finished samples from before this financial year, still in the live tabs (Admin: Settings → Archive)
+    archivable: 0, archiveCutoff: archiveCutoff_()
   };
   samples.forEach(function (s) {
+    if (s.bookingDate && s.bookingDate < out.archiveCutoff && (s.status === STATUS.REPORTED || s.status === STATUS.REJECTED)) out.archivable++;
     if (s.bookingDate === today) out.bookedToday++;
     if (s.status === STATUS.REPORTED && s.reportingDate === today) out.reportedToday++;
     if (s.status === STATUS.BOOKED) {
@@ -1166,14 +1193,17 @@ var INDEX_FIELDS = ['code', 'bookingId', 'bookingDate', 'locationCode', 'locatio
   'collectedBy', 'dueDate', 'status', 'autoResult', 'finalResult', 'reportingDate'];
 
 /** Light copy of every sample with only the given fields (+ _row). Reads just those columns. */
-function sampleIndex_(fields, firstRow, lastRow) {
+function sampleIndex_(fields, firstRow, lastRow, tab) {
   fields = fields || INDEX_FIELDS;
+  tab = tab || 'Samples';
   if (fields.indexOf('code') < 0) fields = ['code'].concat(fields); // every sample has a code, so no row is skipped as blank
-  var key = fields.join(',') + '@' + (firstRow || '') + '-' + (lastRow || '');
+  var key = tab + ':' + fields.join(',') + '@' + (firstRow || '') + '-' + (lastRow || '');
   REQ_.sidx = REQ_.sidx || {};
   if (REQ_.sidx[key]) return REQ_.sidx[key];
-  var list = readColumns_('Samples', fields.map(function (f) { return SAMPLE_HEADER_[f]; }), firstRow, lastRow).map(function (r) {
+  if (tab !== 'Samples' && !ss_().getSheetByName(tab)) return (REQ_.sidx[key] = []);
+  var list = readColumns_(tab, fields.map(function (f) { return SAMPLE_HEADER_[f]; }), firstRow, lastRow).map(function (r) {
     var o = { _row: r._row };
+    if (tab !== 'Samples') o._tab = tab;
     fields.forEach(function (f) { var v = r[SAMPLE_HEADER_[f]]; o[f] = v === undefined ? '' : v; });
     return o;
   });
@@ -1188,10 +1218,10 @@ function openSamples_() {
 }
 
 /** Sheet rows whose booking date is in from..to — reads only the Booking Date column. Null when no dates given. */
-function rowSpanForDates_(from, to) {
+function rowSpanForDates_(from, to, tab) {
   if (!from && !to) return null;
   var first = 0, last = 0;
-  sampleIndex_(['bookingDate']).forEach(function (s) {
+  sampleIndex_(['bookingDate'], null, null, tab).forEach(function (s) {
     if ((from && s.bookingDate < from) || (to && s.bookingDate > to)) return;
     if (!first) first = s._row;
     last = s._row;
@@ -1208,10 +1238,33 @@ function sampleRowOf_() {
   return map;
 }
 
-/** Full samples for index entries (or anything with _row), in the same order. */
+/** Full samples for index entries (or anything with _row and optional _tab), in the same order. */
 function samplesAt_(list) {
-  var got = readRows_('Samples', list.map(function (x) { return x._row; }));
-  return list.map(function (x) { return got[x._row] ? toSample_(got[x._row]) : null; }).filter(function (x) { return x; });
+  var byTab = {};
+  list.forEach(function (x) { var t = x._tab || 'Samples'; (byTab[t] = byTab[t] || []).push(x._row); });
+  var got = {};
+  Object.keys(byTab).forEach(function (t) { got[t] = readRows_(t, byTab[t]); });
+  return list.map(function (x) {
+    var t = x._tab || 'Samples', r = got[t][x._row];
+    if (!r) return null;
+    var smp = toSample_(r);
+    if (t !== 'Samples') { smp._tab = t; smp.archived = true; }
+    return smp;
+  }).filter(function (x) { return x; });
+}
+
+/** Date before which finished samples have been archived ('' if never). */
+function archivedBefore_() {
+  return props_().ARCHIVED_BEFORE || '';
+}
+
+/** Archived sample code → row in the archive tab. */
+function archiveRowOf_() {
+  if (REQ_.arowOf) return REQ_.arowOf;
+  var map = {};
+  if (archivedBefore_()) sampleIndex_(['code'], null, null, ARCHIVE_TABS.Samples).forEach(function (s) { if (s.code) map[s.code] = s._row; });
+  REQ_.arowOf = map;
+  return map;
 }
 
 /** Full samples by code; missing codes give null in their place. */
@@ -1224,10 +1277,21 @@ function samplesByCodes_(codes) {
   });
 }
 
+/** A live sample (the ones that can still change). Archived samples are read-only. */
 function sampleByCode_(code) {
   var s = samplesByCodes_([code])[0];
+  if (!s && archiveRowOf_()[String(code || '').trim()]) throw new Error('Sample ' + code + ' is archived and can no longer be changed.');
   if (!s) throw new Error('Sample ' + code + ' not found.');
   return s;
+}
+
+/** A sample for viewing: live first, then the archive. */
+function anySampleByCode_(code) {
+  var s = samplesByCodes_([code])[0];
+  if (s) return s;
+  var r = archiveRowOf_()[String(code || '').trim()];
+  if (r) return samplesAt_([{ _row: r, _tab: ARCHIVE_TABS.Samples }])[0];
+  throw new Error('Sample ' + code + ' not found.');
 }
 
 function saveSamples_(samples) {
@@ -1237,7 +1301,39 @@ function saveSamples_(samples) {
 function publicSample_(s) {
   var o = {};
   SAMPLE_FIELDS.forEach(function (f) { o[f[0]] = s[f[0]]; });
+  if (s.archived) o.archived = true;
   return o;
+}
+
+function archiveResultRowsOf_() {
+  if (REQ_.aresRows) return REQ_.aresRows;
+  var map = {};
+  if (ss_().getSheetByName(ARCHIVE_TABS.Results)) {
+    readColumns_(ARCHIVE_TABS.Results, ['Sample Code']).forEach(function (r) { (map[r['Sample Code']] = map[r['Sample Code']] || []).push(r._row); });
+  }
+  REQ_.aresRows = map;
+  return map;
+}
+
+/** Archive rows whose sample is not also live (both exist only if an archive run stopped half-way; the live row wins). */
+function notLive_(live, archived) {
+  var seen = {};
+  live.forEach(function (s) { seen[s.code] = true; });
+  return archived.filter(function (s) { return !seen[s.code]; });
+}
+
+/** Results for full samples, live or archived. */
+function resultsForSamples_(samples) {
+  var live = [], old = [];
+  samples.forEach(function (s) { (s.archived ? old : live).push(s.code); });
+  var out = resultsFor_(live);
+  // A reported live sample with no live results: an archive run stopped half-way (results moved, sample not yet).
+  if (archivedBefore_() || ss_().getSheetByName(ARCHIVE_TABS.Results)) {
+    samples.forEach(function (s) { if (!s.archived && s.status === STATUS.REPORTED && !(out[s.code] || []).length) old.push(s.code); });
+  }
+  var arch = resultsFor_(old, true);
+  Object.keys(arch).forEach(function (k) { out[k] = arch[k]; });
+  return out;
 }
 
 /** Sample code → its Results rows (sheet row numbers), from the code column alone. */
@@ -1251,12 +1347,13 @@ function resultRowsOf_() {
   return map;
 }
 
-/** Results rows for the given sample codes only: { code: [row objects in sheet order] }. */
-function resultsFor_(codes) {
+/** Results rows for the given sample codes only: { code: [row objects in sheet order] }. archive = read the archive tab. */
+function resultsFor_(codes, archive) {
   if (!codes.length) return {};
-  var rowsOf = resultRowsOf_(), want = [];
+  var tab = archive ? ARCHIVE_TABS.Results : 'Results';
+  var rowsOf = archive ? archiveResultRowsOf_() : resultRowsOf_(), want = [];
   codes.forEach(function (c) { (rowsOf[c] || []).forEach(function (r) { want.push(r); }); });
-  var got = readRows_('Results', want);
+  var got = readRows_(tab, want);
   var map = {};
   codes.forEach(function (c) {
     map[c] = (rowsOf[c] || []).map(function (r) { return got[r]; }).filter(function (x) { return x; });
@@ -1370,6 +1467,7 @@ function actCreateBooking_(p, user) {
   var result = withLock_(function () {
     var existing = {};
     Object.keys(sampleRowOf_()).forEach(function (c) { existing[c] = true; });
+    Object.keys(archiveRowOf_()).forEach(function (c) { existing[c] = true; });
     var counters = readTable_('Counters').rows;
     var counter = function (key) {
       var c = findBy_(counters, 'Key', key);
@@ -1423,7 +1521,6 @@ function actListSamples_(p, user) {
   var q = String(f.q || '').trim().toLowerCase();
   var today = today_();
   var span = rowSpanForDates_(f.from, f.to);
-  if (span && !span.first) return { total: 0, rows: [] };
   // Read only the columns the chosen filters need (booking date is always needed for sorting).
   var fields = ['bookingDate'];
   if (f.locationCode || customer) fields.push('locationCode');
@@ -1433,7 +1530,14 @@ function actListSamples_(p, user) {
   if (f.bookingId) fields.push('bookingId');
   if (f.overdue) fields.push('dueDate');
   if (q) ['code', 'details', 'category', 'bookingId', 'locationName', 'collectedBy'].forEach(function (k) { if (fields.indexOf(k) < 0) fields.push(k); });
-  var list = (span ? sampleIndex_(fields, span.first, span.last) : sampleIndex_(fields)).filter(function (s) {
+  var pool = span ? (span.first ? sampleIndex_(fields, span.first, span.last) : []) : sampleIndex_(fields);
+  // Archived years are searched when the dates reach back into them, or when asked to.
+  var cut = archivedBefore_(), withArchive = !!cut && ((f.from && f.from < cut) || (!f.from && !!f.includeArchive));
+  if (withArchive) {
+    var aspan = rowSpanForDates_(f.from, f.to, ARCHIVE_TABS.Samples);
+    pool = pool.concat(notLive_(pool, aspan ? (aspan.first ? sampleIndex_(fields, aspan.first, aspan.last, ARCHIVE_TABS.Samples) : []) : sampleIndex_(fields, null, null, ARCHIVE_TABS.Samples)));
+  }
+  var list = pool.filter(function (s) {
     if (f.from && s.bookingDate < f.from) return false;
     if (f.to && s.bookingDate > f.to) return false;
     if (f.locationCode && s.locationCode !== f.locationCode) return false;
@@ -1451,24 +1555,29 @@ function actListSamples_(p, user) {
   });
   list.sort(function (a, b) {
     if (a.bookingDate !== b.bookingDate) return a.bookingDate < b.bookingDate ? 1 : -1;
+    if (!!a._tab !== !!b._tab) return a._tab ? 1 : -1;
     return a._row < b._row ? 1 : -1;
   });
   var limit = Math.min(Number(f.limit) || 500, 3000);
-  return { total: list.length, rows: samplesAt_(list.slice(0, limit)).map(customer ? customerSample_ : publicSample_) };
+  return { total: list.length, archiveSearched: withArchive, rows: samplesAt_(list.slice(0, limit)).map(customer ? customerSample_ : publicSample_) };
 }
 
 function actGetSample_(p, user) {
-  var s = sampleByCode_(p.code);
+  var s = anySampleByCode_(p.code);
   if (user && isCustomer_(user)) {
     if (s.status !== STATUS.REPORTED || !customerSees_(user, s.locationCode)) throw new Error('Sample ' + p.code + ' not found.');
     return { sample: customerSample_(s), results: [], specs: [], audit: [], customer: true };
   }
-  var auditRows = readColumns_('Audit', ['Sample Code']).filter(function (a) { return a['Sample Code'] === s.code; })
-    .map(function (a) { return a._row; });
-  var got = readRows_('Audit', auditRows);
-  var audit = auditRows.map(function (r) { return got[r]; }).filter(function (a) { return a; })
-    .map(function (a) { return { at: a.Timestamp, user: a.User, action: a.Action, details: a.Details }; });
-  return { sample: publicSample_(s), results: publicResults_(resultsFor_([s.code])[s.code]), specs: specsFor_(s.typeCode), audit: audit };
+  var auditTab = s.archived ? ARCHIVE_TABS.Audit : 'Audit';
+  var audit = [];
+  if (ss_().getSheetByName(auditTab)) {
+    var auditRows = readColumns_(auditTab, ['Sample Code']).filter(function (a) { return a['Sample Code'] === s.code; })
+      .map(function (a) { return a._row; });
+    var got = readRows_(auditTab, auditRows);
+    audit = auditRows.map(function (r) { return got[r]; }).filter(function (a) { return a; })
+      .map(function (a) { return { at: a.Timestamp, user: a.User, action: a.Action, details: a.Details }; });
+  }
+  return { sample: publicSample_(s), results: publicResults_(resultsForSamples_([s])[s.code]), specs: specsFor_(s.typeCode), audit: audit, archived: !!s.archived };
 }
 
 function actUpdateSample_(p, user) {
@@ -1765,15 +1874,24 @@ function summary_(range, today) {
   var m = getMasters_();
   var types = m.sampleTypes.filter(active_).map(function (t) { return { code: t.Code, name: t.Name }; });
   var locations = m.locations.filter(active_).map(function (l) { return { code: l.Code, name: l['Location Name'] }; });
-  var index = sampleIndex_(['code', 'bookingDate', 'locationCode', 'locationName', 'typeCode', 'typeName', 'dueDate', 'status', 'finalResult', 'reportingDate']);
+  var fields = ['code', 'bookingDate', 'locationCode', 'locationName', 'typeCode', 'typeName', 'dueDate', 'status', 'finalResult', 'reportingDate'];
+  var index = sampleIndex_(fields);
+  // Archived samples count for periods that reach back before the archive date (by booking or reporting date).
+  if (archivedBefore_() && range.from < archivedBefore_()) index = index.concat(notLive_(index, sampleIndex_(fields, null, null, ARCHIVE_TABS.Samples)));
   var s = Lib.summarize(index, { from: range.from, to: range.to, today: today, types: types, locations: locations });
+  // Booking-date order, archived rows first within a day: the same order whether or not a year has been archived.
+  s.failed.sort(function (a, b) {
+    if (a.bookingDate !== b.bookingDate) return a.bookingDate < b.bookingDate ? -1 : 1;
+    if (!!a._tab !== !!b._tab) return a._tab ? -1 : 1;
+    return a._row - b._row;
+  });
   // Failed and overdue lists need the full sample rows; fetch just those.
   var full = {};
-  samplesAt_(s.failed.concat(s.overdue)).forEach(function (x) { full[x._row] = x; });
-  var missing = Object.keys(full).map(function (r) { return full[r]; }).filter(function (x) { return !x.resultSummary; }).map(function (x) { return x.code; });
-  var res = missing.length ? resultsFor_(missing) : {};
+  var key = function (x) { return (x._tab || 'Samples') + '#' + x._row; };
+  samplesAt_(s.failed.concat(s.overdue)).forEach(function (x) { full[key(x)] = x; });
+  var res = resultsForSamples_(Object.keys(full).map(function (k) { return full[k]; }).filter(function (x) { return !x.resultSummary; }));
   var brief = function (x) {
-    x = full[x._row] || x;
+    x = full[key(x)] || x;
     var o = publicSample_(x);
     o.resultText = x.resultSummary || (res[x.code] || []).map(function (r) { return r.Parameter + ': ' + r.Display; }).join('; ');
     return o;
@@ -1789,9 +1907,9 @@ function actRegister_(p, user) {
   var listed = actListSamples_(Object.assign({}, p, { limit: 3000 }), user);
   if (user && isCustomer_(user)) {
     listed.rows.forEach(function (s) { s.values = {}; });
-    return { total: listed.total, params: [], rows: listed.rows, customer: true };
+    return { total: listed.total, archiveSearched: listed.archiveSearched, params: [], rows: listed.rows, customer: true };
   }
-  var res = resultsFor_(listed.rows.map(function (s) { return s.code; }));
+  var res = resultsForSamples_(listed.rows);
   var used = {};
   listed.rows.forEach(function (s) { (res[s.code] || []).forEach(function (r) { used[r['Parameter Code']] = r.Parameter; }); });
   var params = m.parameters.filter(function (x) { return used[x.Code]; }).map(function (x) { return { code: x.Code, name: x.Name }; });
@@ -1800,21 +1918,32 @@ function actRegister_(p, user) {
     s.values = {};
     (res[s.code] || []).forEach(function (r) { s.values[r['Parameter Code']] = { display: r.Display, result: r.Result, unit: r.Unit }; });
   });
-  return { total: listed.total, params: params, rows: listed.rows };
+  return { total: listed.total, archiveSearched: listed.archiveSearched, params: params, rows: listed.rows };
 }
 
 function actTestReport_(p) {
-  var list, idx = sampleIndex_(['code', 'bookingId', 'bookingDate', 'locationCode', 'status']);
-  if (p.bookingId) list = idx.filter(function (s) { return s.bookingId === p.bookingId; });
-  else if (p.codes && p.codes.length) list = idx.filter(function (s) { return p.codes.indexOf(s.code) >= 0; });
-  else if (p.locationCode && p.date) list = idx.filter(function (s) { return s.locationCode === p.locationCode && s.bookingDate === p.date; });
-  else throw new Error('Choose a booking, or a location and date.');
-  list = list.filter(function (s) { return s.status !== STATUS.REJECTED; }).sort(function (a, b) { return a._row - b._row; });
+  var fields = ['code', 'bookingId', 'bookingDate', 'locationCode', 'status'];
+  var pick = function (idx) {
+    if (p.bookingId) return idx.filter(function (s) { return s.bookingId === p.bookingId; });
+    if (p.codes && p.codes.length) return idx.filter(function (s) { return p.codes.indexOf(s.code) >= 0; });
+    if (p.locationCode && p.date) return idx.filter(function (s) { return s.locationCode === p.locationCode && s.bookingDate === p.date; });
+    throw new Error('Choose a booking, or a location and date.');
+  };
+  var list = pick(sampleIndex_(fields));
+  var cut = archivedBefore_();
+  // Part of an old booking may be archived while an unfinished sample of it is still live.
+  if (cut && (!list.length || list.some(function (s) { return s.bookingDate < cut; }) || (p.date && p.date < cut))) {
+    list = pick(sampleIndex_(fields, null, null, ARCHIVE_TABS.Samples)).concat(list);
+  }
+  list = list.filter(function (s) { return s.status !== STATUS.REJECTED; }).sort(function (a, b) {
+    if (!!a._tab !== !!b._tab) return a._tab ? -1 : 1;
+    return a._row - b._row;
+  });
   if (!list.length) throw new Error('No samples found for this report.');
   list = samplesAt_(list);
   var m = getMasters_();
   var loc = findBy_(m.locations, 'Code', list[0].locationCode) || {};
-  var res = resultsFor_(list.map(function (s) { return s.code; }));
+  var res = resultsForSamples_(list);
   var methods = {};
   m.parameters.forEach(function (x) { if (x.Method) methods[x.Name] = x.Method; });
   return {
@@ -2043,6 +2172,133 @@ function actSettingsSave_(p, user) {
   });
 }
 
+// ------------------------------------------------------------------- archive
+/** Start of the current financial year: everything finished before it may be archived. */
+function archiveCutoff_() {
+  return Lib.fyRange(today_(), num_(setting_('Financial Year Start Month')) || 4).from;
+}
+
+/**
+ * Works out what an archive run would move. Finished samples (Reported or Rejected) booked before
+ * the cutoff go, with their Results and Audit rows. Unfinished samples always stay live.
+ */
+function archivePlan_(cutoff) {
+  var plan = { cutoff: cutoff, samples: [], keepOld: 0, codes: {}, results: [], audit: [] };
+  sampleIndex_(['bookingDate', 'status']).forEach(function (s) {
+    if (!s.bookingDate || s.bookingDate >= cutoff) return;
+    if (s.status === STATUS.REPORTED || s.status === STATUS.REJECTED) { plan.samples.push(s._row); plan.codes[s.code] = true; }
+    else plan.keepOld++;
+  });
+  if (plan.samples.length) {
+    readColumns_('Results', ['Sample Code']).forEach(function (r) { if (plan.codes[r['Sample Code']]) plan.results.push(r._row); });
+    readColumns_('Audit', ['Sample Code', 'Timestamp']).forEach(function (a) {
+      if (a['Sample Code'] ? plan.codes[a['Sample Code']] : (a.Timestamp && a.Timestamp.slice(0, 10) < cutoff)) plan.audit.push(a._row);
+    });
+  }
+  return plan;
+}
+
+function actArchivePreview_() {
+  var cutoff = archiveCutoff_();
+  var plan = archivePlan_(cutoff);
+  return {
+    cutoff: cutoff, fy: Lib.fyRange(today_(), num_(setting_('Financial Year Start Month')) || 4).label,
+    samples: plan.samples.length, results: plan.results.length, audit: plan.audit.length, keepOld: plan.keepOld,
+    archivedBefore: archivedBefore_(), liveSamples: Math.max(0, info_('Samples').lastRow - 1)
+  };
+}
+
+function actArchiveRun_(p, user) {
+  var cutoff = archiveCutoff_();
+  if (p.cutoff !== cutoff) throw new Error('The archive date has changed — check again before archiving.');
+  var res = withLock_(function () { return archiveBefore_(cutoff, user.username); });
+  audit_(user.username, 'Archived', '', res.samples + ' finished sample(s) booked before ' + cutoff + ', ' + res.results + ' result row(s), ' + res.audit + ' history row(s)');
+  return res;
+}
+
+/** Raw cell value → safe to write back (text that looks like a formula stays text). */
+function rawForWrite_(v) {
+  if (typeof v === 'string' && /^[=+\-@]/.test(v) && Lib.toNumber(v) === null) return "'" + v;
+  return v;
+}
+
+/**
+ * Moves the planned rows of one tab to its archive tab: copy first (skipping rows already there),
+ * check the copy, then rewrite the live tab with the remaining rows. Returns the number moved.
+ */
+function moveRows_(name, rowNumbers, keyHeaders) {
+  if (!rowNumbers.length) return 0;
+  var ss = ss_(), info = info_(name), def = defOf_(name);
+  var width = info.headers.length, last = info.lastRow;
+  var all = info.sh.getRange(2, 1, last - 1, width).getValues();
+  var move = {};
+  rowNumbers.forEach(function (r) { move[r] = true; });
+  var moving = [], keeping = [];
+  all.forEach(function (row, i) { (move[i + 2] ? moving : keeping).push(row); });
+
+  // 1. Archive tab with every live column (new columns are added to it as needed).
+  var archName = ARCHIVE_TABS[name];
+  var arch = ss.getSheetByName(archName) || ss.insertSheet(archName);
+  var aLastCol = arch.getLastColumn();
+  var aHeaders = aLastCol ? arch.getRange(1, 1, 1, aLastCol).getValues()[0].map(function (h) { return String(h).trim(); }) : [];
+  var missing = info.headers.filter(function (h) { return h && aHeaders.indexOf(h) < 0; });
+  if (missing.length) {
+    arch.getRange(1, aHeaders.length + 1, 1, missing.length).setValues([missing]);
+    aHeaders = aHeaders.concat(missing);
+    arch.getRange(1, 1, 1, aHeaders.length).setFontWeight('bold').setBackground('#e8eef7');
+    arch.setFrozenRows(1);
+  }
+  // Skip rows already in the archive (an interrupted earlier run), so nothing is doubled.
+  // keyHeaders: the columns that identify a row; empty = the whole row.
+  var keys = (keyHeaders && keyHeaders.length ? keyHeaders : info.headers).filter(function (h) { return h; });
+  var liveIdx = keys.map(function (h) { return info.headers.indexOf(h); }), archIdx = keys.map(function (h) { return aHeaders.indexOf(h); });
+  var keyOf = function (row, idx) {
+    return idx.map(function (i) { var v = i < 0 ? '' : row[i]; return isDate_(v) ? 'D' + v.getTime() : String(v === null ? '' : v); }).join('\u0001');
+  };
+  var already = {};
+  if (arch.getLastRow() > 1) arch.getRange(2, 1, arch.getLastRow() - 1, aHeaders.length).getValues().forEach(function (r) { already[keyOf(r, archIdx)] = true; });
+  var toCopy = moving.filter(function (row) { return !already[keyOf(row, liveIdx)]; });
+  if (toCopy.length) {
+    var map = aHeaders.map(function (h) { return info.headers.indexOf(h); });
+    var values = toCopy.map(function (row) { return map.map(function (i) { return i < 0 ? '' : rawForWrite_(row[i]); }); });
+    var formats = toCopy.map(function () { return aHeaders.map(function (h) { return formatFor_(def.dates && def.dates[h]); }); });
+    var start = arch.getLastRow() + 1;
+    var range = arch.getRange(start, 1, values.length, aHeaders.length);
+    range.setNumberFormats(formats);
+    range.setValues(values);
+    SpreadsheetApp.flush();
+    if (arch.getLastRow() !== start + values.length - 1) throw new Error('Archive copy of ' + name + ' could not be confirmed; nothing was removed.');
+  }
+  changed_(archName);
+
+  // 2. Live tab keeps only the other rows (written over the top, then the leftover rows deleted).
+  if (keeping.length) {
+    var kRange = info.sh.getRange(2, 1, keeping.length, width);
+    kRange.setNumberFormats(keeping.map(function () { return info.headers.map(function (h) { return formatFor_(def.dates && def.dates[h]); }); }));
+    kRange.setValues(keeping.map(function (row) { return row.map(rawForWrite_); }));
+  }
+  safeDeleteRows_(info.sh, keeping.length + 2, last - 1 - keeping.length);
+  changed_(name);
+  return moving.length;
+}
+
+function archiveBefore_(cutoff, by) {
+  var prev = archivedBefore_();
+  var plan = archivePlan_(cutoff);
+  var out = { cutoff: cutoff, samples: plan.samples.length, results: plan.results.length, audit: plan.audit.length, keepOld: plan.keepOld };
+  if (!plan.samples.length && !plan.audit.length) return out;
+  // Results and history first: if anything stops half-way, the samples are still live and a re-run finishes the job.
+  moveRows_('Results', plan.results, ['Sample Code', 'Parameter Code']);
+  moveRows_('Audit', plan.audit, []);
+  moveRows_('Samples', plan.samples, ['Sample Code']);
+  if (!prev || cutoff > prev) {
+    PropertiesService.getScriptProperties().setProperty('ARCHIVED_BEFORE', cutoff);
+    props_().ARCHIVED_BEFORE = cutoff;
+  }
+  bump_('DATA_VERSION');
+  return out;
+}
+
 // ------------------------------------------------------------------- legacy import
 /**
  * Reads locations from the old "Booking DLF" sheet ('Location List' tab: name, code) and picks,
@@ -2179,6 +2435,7 @@ function importLegacyHistory_(spreadsheetId, by, maxRows) {
   REQ_.samples = null;
   var existing = {};
   allSamples_().forEach(function (x) { existing[x.code] = true; });
+  Object.keys(archiveRowOf_()).forEach(function (c) { existing[c] = true; }); // already imported and archived
 
   var nowStr = now_();
   var samples = [], results = [], problems = [], skipped = 0, remaining = 0;

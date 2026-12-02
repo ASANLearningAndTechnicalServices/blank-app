@@ -6,7 +6,9 @@ The app covers four areas:
 - **Sample booking:** dropdowns throughout, several samples per visit, and a permanent sample code for each sample.
 - **Results entry:** results are checked against the limits in the masters, then reviewed and approved.
 - **Reports:** a register you can search and export, and a printable test report.
-- **Summaries:** daily, weekly, monthly or a custom range, by location and sample type, with turnaround, failed samples and overdue samples.
+- **Summaries:** daily, weekly, monthly, financial year, calendar year or a custom range, by location and sample type, with turnaround, failed samples and overdue samples.
+
+Customers (e.g. a club's chef or manager) can have their own login. They see only their locations' completed samples and a Pass/Fail dashboard (section 2).
 
 **Where things live:** the Google Sheet *is* the database. The app writes every booking and result to it and reads everything back from it. This repository only stores the code you paste into Apps Script; no data is ever written here.
 
@@ -43,9 +45,15 @@ Use the Google account that should own the data. Everything stays in that accoun
 
 Only share the data sheet with administrators. Everyone else uses the web app, which runs as the owner.
 
-**Updating the code later:** paste the new `dist/` files, then use **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. The URL stays the same.
+**Updating the code later** (users, passwords and data are not touched):
 
-If you edit master tabs directly in the sheet, the app picks up the changes within 10 minutes. To apply them at once, use **DLF Tool → Refresh app after editing tabs by hand**.
+1. In the Apps Script editor, replace everything in `Code.gs` with the new [`dist/Code.gs`](dist/Code.gs), and everything in `Index` with the new [`dist/Index.html`](dist/Index.html). Click **Save** 💾.
+2. **Deploy → Manage deployments → ✏️ (Edit) → Version: New version → Deploy.** The URL stays the same. Until you do this, people keep getting the old version.
+3. Nothing else is needed: Setup does not have to be run again. New columns (such as *Locations* for customer logins) are added by the app the first time they are needed. People who are signed in stay signed in.
+
+A test (`tests/upgrade.test.js`) runs the first version you pasted, creates users and data with it, then switches to the current code on the same sheet. It checks that every row is unchanged, that everyone can still sign in with the same password, and that existing samples can still be finished.
+
+**Speed.** Screens read only the columns and rows they need, and the dashboard, summaries, settings and lists are cached for 5–10 minutes (any change made in the app clears them at once). Searches don't start until you press **Search**. If you edit tabs directly in the sheet, the app may show the old values for up to 10 minutes. To apply them at once, use **DLF Tool → Refresh app after editing tabs by hand**.
 
 ---
 
@@ -57,9 +65,18 @@ If you edit master tabs directly in the sheet, the app picks up the changes with
 | **Analyst** | Enter and correct results (until they are approved), reject samples |
 | **Reviewer** | Approve results (Pass/Fail), send results back with a note, reject samples |
 | **Viewer** | Dashboard, sample register, summaries and test reports |
-| **Admin** | Everything, plus masters, users, settings, and reopening reported or rejected samples |
+| **Admin** | Everything, plus masters, users, settings, archiving, and reopening reported or rejected samples |
+| **Customer** | Only their own locations' **completed** (Reported) samples, and a dashboard of completed / Pass / Fail for this month and this financial year, by location, with recent failed samples |
 
-A user can hold several roles. Every role can see the dashboard, samples and reports.
+A user can hold several staff roles. Every staff role can see the dashboard, samples and reports.
+
+**Customer logins** are separate from staff: a Customer user has no other role. When creating one in **Users**, choose the locations they may see: *All*, or specific ones (at least one). A customer:
+
+- sees samples only once they are **Reported**. Pending, in-review and rejected samples are not shown.
+- sees each sample's details and its final Pass/Fail, but **not** the individual result values, history, test reports or summaries. The signed test report is still sent by the laboratory.
+- can't book, edit, enter results or see other locations. The server enforces this, so it does not depend on what the screen hides.
+
+If customers should also see result values, that is a small change. Ask for it.
 
 ## 3. Daily workflow
 
@@ -122,7 +139,8 @@ The template, number of digits and number reset (Never / Yearly / Monthly / Dail
 **Choosing a period:**
 
 - **Daily** shows one date.
-- **Yearly** covers the year of the date you pick and shows a month-by-month table.
+- **Financial year** covers the April–March year (start month in **Settings → Financial Year Start Month**) of the date you pick, e.g. *FY 2026-27*.
+- **Calendar year** covers January–December of the date you pick and shows a month-by-month table.
 - **Weekly** runs Monday–Sunday and includes any date you pick in that week.
 - **Monthly** covers the month of the date you pick.
 - **Custom** takes any range up to one year.
@@ -162,7 +180,30 @@ Tested against a copy of the real data:
 
 Old codes are calculated from row numbers in the old sheet, so don't sort, insert or delete rows there between imports.
 
-## 8. Where the data lives
+## 8. Archiving old years (Settings → Archive old years)
+
+Previous years are rarely needed day to day, but every screen would otherwise keep reading them. Once a new financial year starts, an Admin moves the old year out of the way:
+
+1. The **Dashboard** shows a reminder to Admins once there is something to archive.
+2. **Settings → Archive old years → Check what would be archived** shows how many samples, result rows and history rows would move. It changes nothing.
+3. **Archive now** moves them. Choose a quiet time: others saving work during the run are asked to try again a moment later.
+
+**What moves:** samples booked before the start of the current financial year that are **finished** (Reported or Rejected), with their results and history. They go to the tabs `Samples Archive`, `Results Archive` and `Audit Archive` in the same spreadsheet. Samples still open stay live until they are finished, and move at the next archive run.
+
+**What stays the same:**
+
+- Nothing is deleted. Rows are copied to the archive, the copy is checked, and only then removed from the live tab.
+- Summaries for archived periods give the same figures as before. A test compares them before and after archiving.
+- Test reports for old bookings still work, including a booking that is partly archived.
+- **Samples** includes archived years when the *Booked from* date reaches back into them, or when *Include samples booked before…* is ticked.
+- Archived samples open read-only. They can't be edited, rejected or reopened.
+- Old codes are never reused.
+
+**If the run is interrupted** (closed tab, time limit), nothing is lost. Press **Check** and **Archive now** again to finish; rows already copied are not copied twice.
+
+In a test at your volume (about 12,100 samples over 2023–2026, about 10,000 of them booked before April 2026), archiving cut what most screens read by 3–6 times. For example, the dashboard goes from about 109,000 cells to about 19,000. Summaries that reach into archived years read the archive too, so they take as long as before.
+
+## 9. Where the data lives
 
 | Tab | Contents |
 |---|---|
@@ -171,27 +212,30 @@ Old codes are calculated from row numbers in the old sheet, so don't sort, inser
 | `M_*` | Masters |
 | `Settings` | Lab name, report text, code template, review on/off, time zone, etc. |
 | `Users` (hidden) | Logins. Passwords are stored only as salted hashes |
-| `Audit` | Every booking, edit, result, approval, rejection, reopening and master or settings change |
+| `Audit` | Every booking, edit, result, approval, rejection, reopening, archive run and master or settings change |
+| `Samples Archive`, `Results Archive`, `Audit Archive` | Finished samples of past financial years, moved there by **Archive now** (section 8). Same columns as the live tabs |
 | `Counters` (hidden) | Running numbers for codes |
 
 Statuses are **Booked** (awaiting results), **Results Entered** (awaiting review), **Reported** and **Rejected**.
 
-## 9. Notes and limits
+## 10. Notes and limits
 
-- Google Sheets handles this volume comfortably. The old sheet averaged about 4,000 samples a year. With the full history (about 12,000 samples and 28,000 result values), screens that read every sample, such as summaries and the register, may take a few seconds to load.
+- Google Sheets handles this volume comfortably. The old sheet averaged about 4,000 samples a year. Archiving each year (section 8) keeps the live tabs at about one year of data.
+- Speed is measured in the tests by counting sheet reads and cells per screen at real volume (`tests/perf.test.js`, `node dev/perf.js`). These are counts, not Google timings: the first real run in Apps Script is the true check.
 - If a browser blocks the CSV download inside the Apps Script page, use **Print → Save as PDF**, or open the data sheet.
 - Sign-in lasts up to 6 hours of inactivity (Settings → Session Hours). Five wrong passwords lock the account for 15 minutes. An admin can reset any password from **Users**, or from **DLF Tool → Reset a user password** in the sheet.
 - New codes start at 00001. Imported samples keep their old codes, and the two formats can't collide.
 
-## 10. Development
+## 11. Development
 
 The `.gs` files run unchanged in Node against an in-memory imitation of the Apps Script services (`tests/gas-mock.js`).
 
 ```bash
-npm test          # logic + server end-to-end tests, and checks dist/ matches src/
+npm test          # logic, server, upgrade-safety and speed-budget tests; checks dist/ matches src/
 npm run bundle    # rebuild dist/ (the two-file paste version) after changing src/
 npm run test:ui   # headless browser walk-through of the real UI (needs Playwright + Chromium)
 npm run preview   # local preview with demo data at http://localhost:8787  (admin / AdminPass123)
+node dev/perf.js  # sheet reads per screen with ~12,100 samples (add --archived to measure after archiving)
 ```
 
 The mock imitates the parts of Sheets the app depends on: text-formatted cells, the leading-apostrophe text marker, and formula detection. It is not Google. Do a first real run in Apps Script before handing the app to users.

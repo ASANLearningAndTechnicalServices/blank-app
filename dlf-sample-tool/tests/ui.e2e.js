@@ -14,7 +14,7 @@ async function shot(page, name) {
   if (shots) await page.screenshot({ path: path.join(shots, name + '.png'), fullPage: true }); }
 
 (async () => {
-  const { server, delays, calls } = await start(0);
+  const { server, app, delays, calls } = await start(0);
   const callsSince = (n) => calls.slice(n);
   const url = 'http://localhost:' + server.address().port + '/';
   const browser = await chromium.launch();
@@ -302,6 +302,72 @@ async function shot(page, name) {
     await page.waitForSelector('#st-ex');
     assert.match(await page.textContent('#st-ex'), /^DLF\/A\/\d{6}\/WT\/00001$/);
     step('settings');
+
+    // ---- Archiving the previous financial year
+    {
+      const tok = app.ok(null, 'login', { username: 'admin', password: 'AdminPass123' }).token;
+      const fy = app.ctx.Lib.fyRange(app.ctx.today_(), 4);
+      const lastYear = app.ctx.Lib.addDays(fy.from, -10); // inside the previous financial year
+      app.setNow(() => new Date(lastYear + 'T10:00:00+05:30'));
+      const W = (d) => ({ typeCode: 'WT', category: 'Drinking Water', details: d, quantity: '250', unit: 'ml', packaging: 'Plastic Container' });
+      const old = app.ok(tok, 'createBooking', { bookingDate: lastYear, locationCode: 'B', concernedPerson: 'Chef Demo', collectedBy: 'Collector One', lines: [W('Old RO'), W('Old cooler')] }).codes;
+      app.ok(tok, 'saveResults', { items: [{ code: old[0], values: { COLI: { text: 'Present' }, ECOLI: { text: 'Absent' } } }] });
+      app.ok(tok, 'approve', { items: [{ code: old[0] }] });
+      app.setNow(() => new Date());
+      const n0 = calls.length;
+      await page.click('#nav button[data-view=dashboard]');
+      await page.waitForSelector('#db-archive');
+      assert.match(await page.textContent('#db-archive'), /^1 finished sample\(s\) booked before/);
+      await shot(page, '17-archive-reminder');
+      await page.click('#db-archive button');
+      await page.waitForSelector('#st-archive');
+      assert.equal(await page.isDisabled('#st-arch-run'), true, 'cannot archive before checking');
+      assert.deepEqual(callsSince(n0).filter((c) => c.startsWith('archive')), [], 'opening Settings archives nothing');
+      await page.click('#st-arch-check');
+      await page.waitForFunction(() => /Ready to archive/.test(document.getElementById('st-arch-out').textContent));
+      const pv = await page.textContent('#st-arch-out');
+      assert.match(pv, /Ready to archive 1 finished sample\(s\).*with 2 result row\(s\)/);
+      assert.match(pv, /1 older sample\(s\) are still open/);
+      await shot(page, '18-archive-check');
+      await page.click('#st-arch-run');
+      await page.waitForFunction(() => /^Archived 1 sample/.test(document.getElementById('st-arch-out').textContent));
+      assert.equal(await page.isDisabled('#st-arch-run'), true, 'disabled again until checked');
+      assert.equal(app.rows('Samples Archive').length, 1);
+      assert.equal(app.rows('Samples Archive')[0]['Sample Code'], old[0]);
+      await shot(page, '19-archive-done');
+      // Samples: archived years only when asked for
+      await page.click('#nav button[data-view=samples]');
+      await page.waitForSelector('#sm-form [name=includeArchive]');
+      await page.fill('#sm-form [name=from]', '');
+      await page.fill('#sm-form [name=to]', '');
+      await page.fill('#sm-form [name=q]', 'Old RO');
+      await page.click('#sm-go');
+      await page.waitForFunction(() => /No samples match/.test(document.getElementById('sm-out').textContent));
+      assert.match(await page.textContent('#sm-out'), /are archived/);
+      await page.check('#sm-form [name=includeArchive]');
+      await page.click('#sm-go');
+      await page.waitForSelector('#sm-out tr[data-code]');
+      assert.equal(await page.locator('#sm-out tr[data-code]').count(), 1);
+      assert.match(await page.textContent('#sm-note'), /Archived years included/);
+      assert.match(await page.textContent('#sm-out tr[data-code]'), /archived/);
+      await page.click('#sm-out tr[data-code]');
+      await page.waitForSelector('#dt-archived');
+      for (const a of ['edit', 'reject', 'reopen']) assert.equal(await page.locator('#modal-body [data-a=' + a + ']').count(), 0, a + ' hidden');
+      assert.equal(await page.locator('#modal-body [data-a=report]').count(), 1, 'test report still available');
+      assert.match(await page.textContent('#modal-body'), /Present/);
+      await shot(page, '20-archived-sample');
+      await page.click('[data-action=close-modal]');
+      // The still-open old sample stayed live and can be worked on
+      await page.uncheck('#sm-form [name=includeArchive]');
+      await page.fill('#sm-form [name=q]', 'Old cooler');
+      await page.click('#sm-go');
+      await page.waitForSelector('#sm-out tr[data-code]');
+      await page.click('#sm-out tr[data-code]');
+      await page.waitForSelector('#modal-body [data-a=reject]');
+      assert.equal(await page.locator('#dt-archived').count(), 0);
+      await page.click('[data-action=close-modal]');
+      step('archive: reminder, check, archive, search archived years, read-only detail');
+    }
 
     // ---- Viewer sees only read-only screens
     await page.click('#btn-out');

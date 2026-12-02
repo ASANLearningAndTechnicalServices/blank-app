@@ -75,8 +75,15 @@ class MockSheet {
     if (row < 1 || col < 1) throw new Error('Range out of bounds: ' + row + ',' + col);
     return new MockRange(this, row, col, nr || 1, nc || 1);
   }
-  deleteRows(start, n) { if (this.ss.stats) this.ss.stats.writes++; this.data.splice(start - 1, n); }
-  setFrozenRows() {}
+  deleteRows(start, n) {
+    if (this.ss.stats) this.ss.stats.writes++;
+    // Like Sheets: a tab must keep at least one row below its frozen rows.
+    if (this.getMaxRows() - n <= (this.frozen || 0)) throw new Error('Sorry, it is not possible to delete all non-frozen rows.');
+    this.data.splice(start - 1, n);
+  }
+  getMaxRows() { return Math.max(this.data.length, this.spareTo || 0); }
+  insertRowAfter(r) { this.data.splice(r, 0, []); return this; }
+  setFrozenRows(n) { this.frozen = n; }
   hideSheet() { this.hidden = true; }
 }
 
@@ -201,11 +208,14 @@ function renderHtml(name, dir) {
  */
 function loadApp(opts = {}) {
   if (opts.bundle) opts = Object.assign({}, opts, { dir: DIST });
-  const env = makeServices(opts);
+  // opts.reuse = an earlier env: same spreadsheet, properties and cache, new code (a code upgrade).
+  const env = opts.reuse ? Object.assign({}, opts.reuse) : makeServices(opts);
   const ctx = Object.assign({}, env.services, { Date: env.SandboxDate, Math, JSON, Object, Array, String, Number, RegExp, Error, isNaN, isFinite, parseInt, parseFloat });
   vm.createContext(ctx);
-  for (const f of opts.bundle ? ['Code.gs'] : ['Code.gs', 'Lib.gs']) {
-    vm.runInContext(fs.readFileSync(path.join(opts.dir || SRC, f), 'utf8'), ctx, { filename: f });
+  // opts.files = explicit .gs paths to load (e.g. an older version kept as a fixture).
+  const files = opts.files || (opts.bundle ? ['Code.gs'] : ['Code.gs', 'Lib.gs']).map((f) => path.join(opts.dir || SRC, f));
+  for (const f of files) {
+    vm.runInContext(fs.readFileSync(f, 'utf8'), ctx, { filename: path.basename(f) });
   }
   env.ctx = ctx;
   env.api = (token, action, payload) => JSON.parse(ctx.api(token, action, JSON.stringify(payload || {})));

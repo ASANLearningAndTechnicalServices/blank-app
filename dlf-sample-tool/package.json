@@ -3,7 +3,7 @@
   "private": true,
   "description": "Google Apps Script web app for DLF sample booking, results and reports",
   "scripts": {
-    "test": "node --test tests/lib.test.js tests/server.test.js tests/bundle.test.js",
+    "test": "node --test tests/lib.test.js tests/server.test.js tests/upgrade.test.js tests/perf.test.js tests/bundle.test.js",
     "bundle": "node dev/bundle.js",
     "test:ui": "node tests/ui.e2e.js",
     "preview": "node dev/server.js 8787"

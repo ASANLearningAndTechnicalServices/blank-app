@@ -315,6 +315,8 @@
       var review = S.init.settings.requireReview;
       var byType = Object.keys(d.pendingByType);
       main.innerHTML =
+        (d.archivable && can(['Admin']) ? '<div class="callout small" id="db-archive">' + esc(d.archivable) + ' finished sample(s) booked before ' + esc(fmtDate(d.archiveCutoff)) +
+          ' can be moved to the archive to keep the tool fast. <button class="btn" data-go="' + esc(JSON.stringify({ view: 'settings' })) + '">Open Settings → Archive</button></div>' : '') +
         '<div class="panel-head"><h2>Today · ' + esc(fmtDate(t)) + '</h2></div>' +
         '<div class="cards">' +
         card('Booked today', d.bookedToday, '', { view: 'samples', state: { from: t, to: t, status: '', overdue: false } }) +
@@ -560,18 +562,21 @@
       field('Result', '<select name="result">' + options(['Pass', 'Fail'], st.result, 'All') + '</select>') +
       field('Search', '<input type="text" name="q" value="' + esc(st.q || '') + '" placeholder="Code, details, booking ID…">') +
       (isCustomer() ? '' : field('Only overdue', '<label class="check"><input type="checkbox" name="overdue"' + (st.overdue ? ' checked' : '') + '> Past due date, not reported</label>')) +
+      (S.init.settings.archivedBefore ? field('Archived years', '<label class="check"><input type="checkbox" name="includeArchive"' + (st.includeArchive ? ' checked' : '') + '> Include samples booked before ' + esc(fmtDate(S.init.settings.archivedBefore)) + '</label>',
+        { help: 'Searching is slower with this on. A "Booked from" date before then includes them anyway.' }) : '') +
       '</form><div class="actions"><button class="btn primary" id="sm-go">Search</button><button class="btn" id="sm-csv">Export CSV</button></div></div>' +
       '<div id="sm-out"><div class="panel empty">Choose filters and press <b>Search</b>.</div></div>';
     var form = $('#sm-form', main);
     var read = function () {
       ['from', 'to', 'locationCode', 'typeCode', 'status', 'result', 'q'].forEach(function (k) { st[k] = form.elements[k] ? form.elements[k].value : ''; });
       st.overdue = form.elements.overdue ? form.elements.overdue.checked : false;
+      st.includeArchive = form.elements.includeArchive ? form.elements.includeArchive.checked : false;
     };
     var search = function (btn) {
       read();
       var out = $('#sm-out', main), before = out.innerHTML, ok = false;
       out.innerHTML = loading;
-      var q = { from: st.from, to: st.to, locationCode: st.locationCode, typeCode: st.typeCode, status: st.status, result: st.result, q: st.q, overdue: st.overdue };
+      var q = { from: st.from, to: st.to, locationCode: st.locationCode, typeCode: st.typeCode, status: st.status, result: st.result, q: st.q, overdue: st.overdue, includeArchive: st.includeArchive };
       return run(btn, function () {
         return call('register', q).then(function (d) { ok = true; st.data = d; renderSampleTable(out, d); });
       }).then(function () { if (!ok) out.innerHTML = before; });
@@ -600,12 +605,17 @@
   }
 
   function renderSampleTable(box, d) {
-    if (!d.rows.length) { box.innerHTML = '<div class="panel empty">No samples match these filters.</div>'; return; }
-    box.innerHTML = '<div class="panel"><div class="muted small" style="margin-bottom:8px">Showing ' + d.rows.length + (d.total > d.rows.length ? ' of ' + d.total : '') + ' sample(s). Click a row for details.</div>' +
+    var cut = S.init.settings.archivedBefore;
+    if (!d.rows.length) {
+      box.innerHTML = '<div class="panel empty">No samples match these filters.' + (cut && !d.archiveSearched ? '<br><span class="small">Samples booked before ' + esc(fmtDate(cut)) + ' are archived — tick "Include samples booked before…" to search them too.</span>' : '') + '</div>';
+      return;
+    }
+    var note = !cut ? '' : d.archiveSearched ? ' Archived years included.' : ' Samples booked before ' + fmtDate(cut) + ' are archived and not included.';
+    box.innerHTML = '<div class="panel"><div class="muted small" id="sm-note" style="margin-bottom:8px">Showing ' + d.rows.length + (d.total > d.rows.length ? ' of ' + d.total : '') + ' sample(s). Click a row for details.' + esc(note) + '</div>' +
       '<div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Booked</th><th>Location</th><th>Type</th><th>Details</th><th>Status</th><th>Result</th><th>Due</th>' +
       d.params.map(function (p) { return '<th>' + esc(p.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
       d.rows.map(function (s) {
-        return '<tr class="clickable" data-code="' + esc(s.code) + '"><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) +
+        return '<tr class="clickable" data-code="' + esc(s.code) + '"><td class="mono nowrap">' + esc(s.code) + (s.archived ? ' <span class="badge">archived</span>' : '') + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) +
           '</td><td>' + esc(s.locationName) + '</td><td>' + esc(s.typeName) + '</td><td>' + esc(s.category ? s.category + ' – ' : '') + esc(s.details) + '</td><td>' +
           statusBadge(s.status) + '</td><td>' + resultBadge(s.finalResult) + '</td><td class="nowrap">' + dueCell(s) + '</td>' +
           d.params.map(function (p) {
@@ -649,10 +659,12 @@
       var acts = [];
       if (d.customer) {
         html += '<p class="small muted" style="margin-top:12px">The signed test report is sent to you by the laboratory.</p>';
+      } else if (d.archived) {
+        html += '<p class="small muted" style="margin-top:12px" id="dt-archived">Archived (booked before ' + esc(fmtDate(S.init.settings.archivedBefore)) + '): read-only.</p>';
       } else if (s.status === 'Booked' && can(['Booking'])) acts.push('<button class="btn" data-a="edit">Edit booking</button>');
       if (!d.customer) {
-        if (isOpen(s) && can(['Booking', 'Analyst', 'Reviewer'])) acts.push('<button class="btn danger" data-a="reject">Reject sample</button>');
-        if ((s.status === 'Reported' || s.status === 'Rejected') && can(['Admin'])) acts.push('<button class="btn" data-a="reopen">Reopen</button>');
+        if (!d.archived && isOpen(s) && can(['Booking', 'Analyst', 'Reviewer'])) acts.push('<button class="btn danger" data-a="reject">Reject sample</button>');
+        if (!d.archived && (s.status === 'Reported' || s.status === 'Rejected') && can(['Admin'])) acts.push('<button class="btn" data-a="reopen">Reopen</button>');
         if (s.status !== 'Rejected') acts.push('<button class="btn" data-a="report">Test report (booking)</button>');
       }
       html += '<div class="actions">' + acts.join('') + '</div>';
@@ -1268,8 +1280,46 @@
         '<div class="panel"><div class="panel-head"><h3>Old Booking DLF sheet</h3></div>' +
         '<p class="muted small">Copies past samples and results (with their old codes) so past summaries and reports work here. Uses "Legacy Spreadsheet ID" above — save it first. ' +
         'Safe to run again: samples already imported are skipped, so a later run only adds new rows. Large sheets import in parts of 4,000 samples; press the button until nothing remains.</p>' +
-        '<div class="actions"><button class="btn" id="st-imp-loc">Import locations</button><button class="btn primary" id="st-imp-hist">Import past samples</button></div><div id="st-imp-out" class="small" style="margin-top:8px;white-space:pre-line"></div></div>';
+        '<div class="actions"><button class="btn" id="st-imp-loc">Import locations</button><button class="btn primary" id="st-imp-hist">Import past samples</button></div><div id="st-imp-out" class="small" style="margin-top:8px;white-space:pre-line"></div></div>' +
+        '<div class="panel" id="st-archive"><div class="panel-head"><h3>Archive old years</h3></div>' +
+        '<p class="muted small">Once a new financial year starts, finished samples (Reported or Rejected) booked before it — with their results and history — move to the tabs ' +
+        '"Samples Archive", "Results Archive" and "Audit Archive" in the same spreadsheet. Nothing is deleted: archived samples still appear in summaries, test reports, ' +
+        'and in Samples when you search those dates, but they can no longer be changed. Samples still open stay where they are. Day-to-day screens get faster because they read less.</p>' +
+        '<div class="actions"><button class="btn" id="st-arch-check">Check what would be archived</button><button class="btn primary" id="st-arch-run" disabled>Archive now</button></div>' +
+        '<div id="st-arch-out" class="small" style="margin-top:8px;white-space:pre-line">' + (S.init.settings.archivedBefore ? 'Archived so far: samples booked before ' + esc(fmtDate(S.init.settings.archivedBefore)) + '.' : 'Nothing archived yet.') + '</div></div>';
       var form = $('#st-form', main);
+      var preview = null;
+      $('#st-arch-check', main).addEventListener('click', function () {
+        run(this, function () {
+          return call('archivePreview', {}).then(function (r) {
+            preview = r;
+            $('#st-arch-out', main).textContent = (r.samples
+              ? 'Ready to archive ' + r.samples + ' finished sample(s) booked before ' + fmtDate(r.cutoff) + ' (start of ' + r.fy + '), with ' + r.results + ' result row(s) and ' + r.audit + ' history row(s).'
+              : 'Nothing to archive: no finished samples booked before ' + fmtDate(r.cutoff) + ' (start of ' + r.fy + ') remain in the live tabs.') +
+              (r.keepOld ? '\n' + r.keepOld + ' older sample(s) are still open and will stay live until they are finished.' : '') +
+              '\nLive samples now: ' + r.liveSamples + '.';
+            $('#st-arch-run', main).disabled = !r.samples;
+          });
+        });
+      });
+      $('#st-arch-run', main).addEventListener('click', function () {
+        if (!preview || !preview.samples) return;
+        if (!confirm('Archive ' + preview.samples + ' finished sample(s) booked before ' + fmtDate(preview.cutoff) + '?\n\nThey stay viewable but can no longer be changed. Keep this page open until it finishes.')) return;
+        var btn = this, cutoff = preview.cutoff;
+        preview = null;
+        run(btn, function () {
+          $('#st-arch-out', main).textContent = 'Archiving… please keep this page open.';
+          return call('archiveRun', { cutoff: cutoff }).then(function (r) {
+            $('#st-arch-out', main).textContent = 'Archived ' + r.samples + ' sample(s), ' + r.results + ' result row(s) and ' + r.audit + ' history row(s).' +
+              (r.keepOld ? '\n' + r.keepOld + ' older sample(s) are still open and stayed live.' : '');
+            toast('Archive complete.', 'success');
+            return refreshInit();
+          }, function (e) {
+            $('#st-arch-out', main).textContent = 'Archiving stopped: ' + e.message + '\nNothing is lost. Press "Check what would be archived" and then "Archive now" again to finish.';
+            throw e;
+          });
+        }).then(function () { btn.disabled = true; }); // check again before another run
+      });
       $('#st-imp-loc', main).addEventListener('click', function () {
         run(this, function () {
           return call('importLegacyLocations', {}).then(function (r) {

@@ -463,3 +463,142 @@ test('customer role: only reported samples of own locations, no values, no repor
   env.ok(env.admin, 'userSave', { username: 'cust_a', fullName: 'Cust', roles: ['Customer'], locations: ['B'], active: false });
   assert.equal(env.api(cust, 'dashboard').error, 'SESSION_EXPIRED');
 });
+
+test('archive: finished samples before the financial year move once, nothing is lost, old data still reachable', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  env.ok(env.admin, 'settingsSave', { values: { 'Require Review': 'No' } });
+  const book = (date, loc, lines, extra) => env.ok(users.booker, 'createBooking', Object.assign({ bookingDate: date, locationCode: loc, concernedPerson: 'Chef X', mobile: '', collectedBy: 'Collector One', lines }, extra || {}));
+  const absent = { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } };
+
+  // FY 2025-26 (March 2026): one booking fully reported, one with a sample still open, one rejected, one formula-looking text
+  env.setNow(() => new Date('2026-03-20T10:00:00+05:30'));
+  const oldDone = book('2026-03-20', 'A', [lineWater, lineWater]);
+  const oldMixed = book('2026-03-20', 'B', [lineWater, lineWater]);
+  const oldOdd = book('2026-03-20', 'A', [Object.assign({}, lineWater, { details: '=SUM(1,2)' }), lineWater]);
+  env.ok(users.analyst, 'saveResults', { items: [
+    { code: oldDone.codes[0], values: absent, finalResult: 'Pass' },
+    { code: oldDone.codes[1], values: { COLI: { text: 'Present' }, ECOLI: { text: 'Absent' } }, finalResult: 'Fail' },
+    { code: oldMixed.codes[0], values: absent, finalResult: 'Pass' },
+    { code: oldOdd.codes[0], values: absent, finalResult: 'Pass' }
+  ] });
+  env.ok(users.analyst, 'rejectSample', { code: oldOdd.codes[1], reason: 'Container damaged / leaking' });
+  // oldMixed.codes[1] stays Booked (unfinished)
+
+  // FY 2026-27 (November 2026)
+  env.setNow(() => NOW);
+  const cur = book('2026-11-13', 'A', [lineWater, lineWater]);
+  env.ok(users.analyst, 'saveResults', { items: [{ code: cur.codes[0], values: absent, finalResult: 'Pass' }] });
+
+  const strip = (rows) => rows.map((r) => { const o = Object.assign({}, r); delete o._row; return o; });
+  const byCode = (rows) => Object.fromEntries(strip(rows).map((r) => [r['Sample Code'] + '|' + (r['Parameter Code'] || ''), r]));
+  const beforeSamples = byCode(env.rows('Samples'));
+  const beforeResults = byCode(env.rows('Results'));
+  const beforeAudit = env.rows('Audit').length;
+  const sumBefore = (k, d) => { const x = env.ok(env.admin, 'summary', { kind: k, date: d }); x.failed.forEach((f) => delete f.archived); x.overdue.forEach((f) => delete f.archived); return x; };
+  const marchBefore = sumBefore('monthly', '2026-03-20');
+  const fyBefore = sumBefore('fy', '2026-03-20');
+  const yearBefore = sumBefore('yearly', '2026-06-01');
+  const dashBefore = env.ok(env.admin, 'dashboard');
+  const reportBefore = env.ok(env.admin, 'testReport', { bookingId: oldMixed.bookingId });
+
+  // Preview
+  const pv = env.ok(env.admin, 'archivePreview');
+  assert.equal(pv.cutoff, '2026-04-01');
+  assert.equal(pv.fy, 'FY 2026-27');
+  assert.equal(pv.samples, 5, '2 done + 1 mixed done + 1 odd done + 1 rejected');
+  assert.equal(pv.keepOld, 1, 'the unfinished March sample stays live');
+  assert.equal(pv.results, 8);
+  assert.match(env.api(users.booker, 'archiveRun', { cutoff: pv.cutoff }).error, /role does not allow/);
+  assert.match(env.api(env.admin, 'archiveRun', { cutoff: '2026-01-01' }).error, /archive date has changed/);
+
+  // Run
+  const run = env.ok(env.admin, 'archiveRun', { cutoff: pv.cutoff });
+  assert.equal(run.samples, 5);
+  const liveCodes = env.rows('Samples').map((r) => r['Sample Code']).sort();
+  assert.deepEqual(liveCodes, [oldMixed.codes[1], cur.codes[0], cur.codes[1]].sort());
+  assert.equal(env.rows('Samples Archive').length, 5);
+  assert.equal(env.rows('Results Archive').length, 8);
+  // Every sample and result is in exactly one place, unchanged
+  const afterSamples = Object.assign({}, byCode(env.rows('Samples')));
+  for (const [k, v] of Object.entries(byCode(env.rows('Samples Archive')))) { assert.ok(!(k in afterSamples), 'no duplicate ' + k); afterSamples[k] = v; }
+  assert.deepEqual(afterSamples, beforeSamples);
+  const afterResults = Object.assign({}, byCode(env.rows('Results')));
+  for (const [k, v] of Object.entries(byCode(env.rows('Results Archive')))) { assert.ok(!(k in afterResults)); afterResults[k] = v; }
+  assert.deepEqual(afterResults, beforeResults);
+  assert.equal(env.rows('Audit').length + env.rows('Audit Archive').length, beforeAudit + 1, 'audit rows moved, not lost; plus one "Archived" entry');
+  const logEntry = env.rows('Audit').filter((r) => r.Action === 'Archived');
+  assert.equal(logEntry.length, 1);
+  assert.match(logEntry[0].Details, /^5 finished sample\(s\) booked before 2026-04-01, 8 result row\(s\)/);
+  assert.ok(env.rows('Audit Archive').every((r) => r['Sample Code'] ? !liveCodes.includes(r['Sample Code']) : true), 'live samples keep their history in the live tab');
+  assert.deepEqual(env.active.formulaWrites, [], 'formula-looking text stayed text');
+  assert.equal(env.rows('Samples Archive').find((r) => r['Sample Code'] === oldOdd.codes[0])['Sample Details'], '=SUM(1,2)');
+
+  // Old data still reachable; figures unchanged
+  const sumAfter = (k, d) => { const x = env.ok(env.admin, 'summary', { kind: k, date: d }); x.failed.forEach((f) => delete f.archived); x.overdue.forEach((f) => delete f.archived); return x; };
+  assert.deepEqual(sumAfter('monthly', '2026-03-20'), marchBefore);
+  assert.deepEqual(sumAfter('fy', '2026-03-20'), fyBefore);
+  assert.deepEqual(sumAfter('yearly', '2026-06-01'), yearBefore);
+  assert.equal(dashBefore.archivable, 5, 'the dashboard reminded the admin before…');
+  assert.deepEqual(env.ok(env.admin, 'dashboard'), Object.assign({}, dashBefore, { archivable: 0 }), '…and only that changed after');
+  const repAfter = env.ok(env.admin, 'testReport', { bookingId: oldMixed.bookingId });
+  assert.deepEqual(repAfter.samples.map((x) => x.code), reportBefore.samples.map((x) => x.code), 'a booking split between archive and live still reports in full');
+  assert.deepEqual(repAfter.samples[0].results, reportBefore.samples[0].results);
+  const reg = env.ok(env.admin, 'register', { from: '2026-03-01', to: '2026-03-31' });
+  assert.equal(reg.archiveSearched, true);
+  assert.equal(reg.rows.length, 6);
+  assert.equal(reg.rows.find((r) => r.code === oldDone.codes[1]).values.COLI.display, 'Present');
+  assert.equal(env.ok(env.admin, 'register', {}).rows.length, 3, 'without dates only live samples…');
+  assert.equal(env.ok(env.admin, 'register', { includeArchive: true }).rows.length, 8, '…unless archived years are asked for');
+  const det = env.ok(env.admin, 'getSample', { code: oldDone.codes[1] });
+  assert.equal(det.archived, true);
+  assert.equal(det.results.length, 2);
+  assert.ok(det.audit.some((a) => a.action === 'Results entered'));
+  // Archived samples are read-only
+  assert.match(env.api(env.admin, 'reopen', { code: oldDone.codes[1], reason: 'x' }).error, /archived/);
+  assert.match(env.api(users.booker, 'rejectSample', { code: oldDone.codes[0], reason: 'Container damaged / leaking' }).error, /archived/);
+  // The unfinished old sample still works normally
+  env.ok(users.analyst, 'saveResults', { items: [{ code: oldMixed.codes[1], values: absent, finalResult: 'Pass' }] });
+  // Re-running moves nothing more this year (the March sample just finished stays until next time)
+  assert.equal(env.ok(env.admin, 'archiveRun', { cutoff: '2026-04-01' }).samples, 1);
+  assert.equal(env.ok(env.admin, 'archiveRun', { cutoff: '2026-04-01' }).samples, 0);
+  assert.equal(env.rows('Samples Archive').length, 6);
+  // A sample present in both places (a run stopped between copying and clearing) is shown once
+  const yearNow = sumAfter('yearly', '2026-06-01');
+  const live = env.sheet('Samples'), arch = env.sheet('Samples Archive');
+  const liveRow = live.data.find((r) => r[live.data[0].indexOf('Sample Code')] === cur.codes[1]);
+  arch.data.push(arch.data[0].map((h) => liveRow[live.data[0].indexOf(h)]));
+  const both = env.ok(env.admin, 'register', { includeArchive: true }).rows.filter((r) => r.code === cur.codes[1]);
+  assert.equal(both.length, 1);
+  assert.ok(!both[0].archived, 'the live copy wins');
+  assert.deepEqual(sumAfter('yearly', '2026-06-01'), yearNow);
+  arch.data.pop();
+  // New bookings keep working and never reuse an archived code
+  const nb = book('2026-11-13', 'A', [lineWater]);
+  assert.ok(!env.rows('Samples Archive').some((r) => r['Sample Code'] === nb.codes[0]));
+});
+
+test('archive: an interrupted run is finished by running it again, without duplicates', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  env.ok(env.admin, 'settingsSave', { values: { 'Require Review': 'No' } });
+  env.setNow(() => new Date('2026-03-20T10:00:00+05:30'));
+  const b = env.ok(users.booker, 'createBooking', { bookingDate: '2026-03-20', locationCode: 'A', concernedPerson: 'X', collectedBy: 'Collector One', lines: [lineWater, lineWater, lineWater] });
+  env.ok(users.analyst, 'saveResults', { items: b.codes.map((code) => ({ code, values: { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } }, finalResult: 'Pass' })) });
+  env.setNow(() => NOW);
+  const total = env.rows('Samples').length, totalRes = env.rows('Results').length;
+  // Stop after the result rows were moved, before the samples were
+  const real = env.ctx.moveRows_;
+  env.ctx.moveRows_ = function (name, rows, keys) { const n = real(name, rows, keys); if (name === 'Audit') throw new Error('stopped'); return n; };
+  assert.match(env.api(env.admin, 'archiveRun', { cutoff: '2026-04-01' }).error, /stopped/);
+  env.ctx.moveRows_ = real;
+  assert.equal(env.rows('Samples').length, total, 'samples untouched by the interrupted run');
+  assert.equal(env.rows('Results').length, 0, 'results already moved');
+  assert.equal(env.ok(env.admin, 'getSample', { code: b.codes[0] }).results.length, 2, 'results still shown while half-way');
+  assert.equal(env.ok(env.admin, 'register', { from: '2026-03-01', to: '2026-03-31' }).rows[0].values.COLI.display, 'Absent');
+  env.ok(env.admin, 'archiveRun', { cutoff: '2026-04-01' });
+  assert.equal(env.rows('Samples').length + env.rows('Samples Archive').length, total);
+  assert.equal(env.rows('Results').length + env.rows('Results Archive').length, totalRes);
+  assert.equal(new Set(env.rows('Samples Archive').map((r) => r['Sample Code'])).size, env.rows('Samples Archive').length);
+  assert.equal(env.ok(env.admin, 'getSample', { code: b.codes[0] }).results.length, 2);
+});

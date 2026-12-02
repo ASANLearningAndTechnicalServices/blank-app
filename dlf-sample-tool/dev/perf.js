@@ -95,6 +95,12 @@ function measure(env) {
 
 if (require.main === module) {
   const env = seed();
+  if (process.argv.includes('--archived')) {
+    const t0 = Date.now();
+    const pv = env.ok(env.admin, 'archivePreview');
+    const r = env.ok(env.admin, 'archiveRun', { cutoff: pv.cutoff });
+    console.log('archived ' + r.samples + ' samples, ' + r.results + ' results, ' + r.audit + ' history rows in ' + (Date.now() - t0) + ' ms (mock); live samples left: ' + env.rows('Samples').length + '\n');
+  }
   const r = measure(env);
   const pad = (s, n) => String(s).padStart(n);
   console.log('action'.padEnd(34) + pad('reads', 7) + pad('cells', 10) + pad('writes', 8) + pad('dates', 8));
