@@ -3,9 +3,11 @@
  * routes google.script.run calls to the real Code.gs running on the in-memory mock.
  *
  *   node dev/server.js [port]      → http://localhost:8787   (demo data, admin / AdminPass123)
+ *   DLF_BUNDLE=1 node dev/server.js  → same, using the two-file version in dist/
  */
 const http = require('http');
-const { loadApp, renderHtml } = require('../tests/gas-mock');
+const { loadApp } = require('../tests/gas-mock');
+const BUNDLE = process.env.DLF_BUNDLE === '1'; // serve the two-file paste version from dist/
 
 const SHIM = `<script>
 window.google = { script: { run: (function () {
@@ -27,7 +29,7 @@ window.google = { script: { run: (function () {
 </script>`;
 
 function createDemo() {
-  const app = loadApp();
+  const app = loadApp({ bundle: BUNDLE });
   const out = app.ctx.setup();
   const temp = /temporary password: (\S+)/.exec(out)[1];
   const admin = app.ok(null, 'login', { username: 'admin', password: temp }).token;
@@ -83,7 +85,7 @@ function start(port) {
       return;
     }
     if (req.url === '/' || req.url.startsWith('/?')) {
-      const html = renderHtml('Index').replace('<body>', '<body>' + SHIM);
+      const html = app.ctx.doGet().getContent().replace('<body>', '<body>' + SHIM);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
       return;

@@ -14,28 +14,27 @@ The app covers four areas:
 
 ---
 
-## 1. Install (about 15 minutes, once)
+## 1. Install (about 10 minutes, once)
 
-Use the Google account that should own the data, for example the booking account.
+Use the Google account that should own the data. Everything stays in that account's Drive.
 
 1. **Create the data sheet.** Make a new, empty Google Sheet, e.g. *DLF Sample Tool – Data*.
-2. **Add the code.** In that sheet, open **Extensions → Apps Script**.
-   - Rename the project, e.g. *DLF Sample Tool*.
-   - Replace the contents of `Code.gs` with [`src/Code.gs`](src/Code.gs).
-   - **+ → Script** named `Lib`, then paste [`src/Lib.gs`](src/Lib.gs).
-   - **+ → HTML** three times, named `Index`, `Styles` and `App`. Paste [`src/Index.html`](src/Index.html), [`src/Styles.html`](src/Styles.html) and [`src/App.html`](src/App.html) into them.
-   - **Project Settings → "Show appsscript.json manifest file in editor"**, then replace `appsscript.json` with [`src/appsscript.json`](src/appsscript.json).
-   - Save.
-3. **Run Setup.** Go back to the sheet and reload it. A **DLF Tool** menu appears. Choose **DLF Tool → Setup / repair tabs** and approve the permissions.
+2. **Add the code: two pastes.** In that sheet, open **Extensions → Apps Script**.
+   - Rename the project (top left), e.g. *DLF Sample Tool*.
+   - Open [`dist/Code.gs`](dist/Code.gs) (on GitHub, the **Raw** button shows plain text). Select all and copy it, then replace *everything* in the editor's `Code.gs` with it.
+   - Click **+ → HTML**, name it exactly `Index`, and replace its contents with [`dist/Index.html`](dist/Index.html).
+   - Click **Save** 💾.
+   - `dist/` is the same app as `src/`, merged into two files so there is less to paste. A test checks that the two stay identical. The multi-file `src/` version also works: paste `Code.gs`, `Lib.gs`, `Index`, `Styles`, `App` and `appsscript.json` instead.
+3. **Run Setup.** Go back to the sheet and reload it. A **DLF Tool** menu appears after a few seconds. Choose **DLF Tool → Setup / repair tabs** and approve the permissions.
+   - If Google shows "Google hasn't verified this app", choose **Advanced → Go to DLF Sample Tool (unsafe)**. This is normal for your own scripts.
    - Setup creates every tab and adds the generic masters: sample types Food/Water/Swab/Air Swab, parameters, packaging, units and water/swab categories.
    - It then shows a **temporary password for the user `admin`**. Write it down. You must change it at first sign-in.
-4. **Import the locations** from the old sheet. Use **DLF Tool → Import locations from old sheet** and paste the ID of the old *Booking DLF* sheet (the long part of its URL).
-   - The import takes the latest name used for each location code (A, B, …) and splits it into *Company* and *Location Name*.
-   - Check the result in the `M_Locations` tab. Contact person and mobile can be added there or in the app.
-   - **Import past samples:** use **DLF Tool → Import past samples from old sheet**, or **Settings → Import past samples** in the app (section 7).
-5. **Deploy.** In the Apps Script editor, choose **Deploy → New deployment → type: Web app**.
+4. **Import from the old sheet**, in this order:
+   1. **DLF Tool → Import locations from old sheet.** Paste the ID of the old *Booking DLF* sheet (the long part of its URL). The import takes the latest name used for each location code (A, B, …) and splits it into *Company* and *Location Name*. Check the result in the `M_Locations` tab.
+   2. **DLF Tool → Import past samples from old sheet.** Paste the same ID. Repeat until it reports nothing still to import (section 7).
+5. **Deploy.** In the Apps Script editor, choose **Deploy → New deployment**. Click ⚙️ next to *Select type* and choose **Web app**.
    - *Execute as:* **Me**.
-   - *Who has access:* **Anyone with a Google account**. Collectors may use personal Gmail accounts. If everyone is on fraclabs.org, choose the organisation instead.
+   - *Who has access:* **Anyone within fraclabs.org**. Only signed-in fraclabs.org accounts can open it.
    - Click **Deploy** and copy the **Web app URL**. That URL is the tool. Bookmark it, or add it to phones' home screens.
 6. **First sign-in.** Open the URL, sign in as `admin` with the temporary password and choose a new one. Then:
    - **Masters → Staff / Collectors:** add everyone who collects samples. They appear in "Collected by".
@@ -44,7 +43,7 @@ Use the Google account that should own the data, for example the booking account
 
 Only share the data sheet with administrators. Everyone else uses the web app, which runs as the owner.
 
-**Updating the code later:** paste the new files, then use **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. The URL stays the same.
+**Updating the code later:** paste the new `dist/` files, then use **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. The URL stays the same.
 
 If you edit master tabs directly in the sheet, the app picks up the changes within 10 minutes. To apply them at once, use **DLF Tool → Refresh app after editing tabs by hand**.
 
@@ -189,7 +188,8 @@ Statuses are **Booked** (awaiting results), **Results Entered** (awaiting review
 The `.gs` files run unchanged in Node against an in-memory imitation of the Apps Script services (`tests/gas-mock.js`).
 
 ```bash
-npm test          # logic + server end-to-end tests
+npm test          # logic + server end-to-end tests, and checks dist/ matches src/
+npm run bundle    # rebuild dist/ (the two-file paste version) after changing src/
 npm run test:ui   # headless browser walk-through of the real UI (needs Playwright + Chromium)
 npm run preview   # local preview with demo data at http://localhost:8787  (admin / AdminPass123)
 ```

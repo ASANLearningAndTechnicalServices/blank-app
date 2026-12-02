@@ -12,6 +12,7 @@ const vm = require('vm');
 const crypto = require('crypto');
 
 const SRC = path.join(__dirname, '..', 'src');
+const DIST = path.join(__dirname, '..', 'dist');
 const TZ_OFFSET_MIN = 330; // Asia/Kolkata, no DST
 
 class MockRange {
@@ -148,8 +149,8 @@ function makeServices(opts = {}) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     Utilities,
     HtmlService: {
-      createTemplateFromFile: (name) => ({ evaluate: () => ({ getContent: () => renderHtml(name) }) }),
-      createHtmlOutputFromFile: (name) => ({ getContent: () => fs.readFileSync(path.join(SRC, name + '.html'), 'utf8') })
+      createTemplateFromFile: (name) => ({ evaluate: () => htmlOutput(renderHtml(name, opts.dir)) }),
+      createHtmlOutputFromFile: (name) => htmlOutput(fs.readFileSync(path.join(opts.dir || SRC, name + '.html'), 'utf8'))
     }
   };
 
@@ -171,21 +172,32 @@ function makeServices(opts = {}) {
   };
 }
 
-function renderHtml(name) {
-  const html = fs.readFileSync(path.join(SRC, name + '.html'), 'utf8');
-  return html.replace(/<\?!=\s*include\('([A-Za-z]+)'\);?\s*\?>/g, (m, inc) => fs.readFileSync(path.join(SRC, inc + '.html'), 'utf8'));
+function htmlOutput(content) {
+  const out = { title: '', meta: {}, getContent: () => content,
+    setTitle(t) { out.title = t; return out; }, addMetaTag(k, v) { out.meta[k] = v; return out; } };
+  return out;
+}
+
+/** Evaluates a template the way HtmlService does for this app: only <?!= include('X'); ?> is used. */
+function renderHtml(name, dir) {
+  dir = dir || SRC;
+  const html = fs.readFileSync(path.join(dir, name + '.html'), 'utf8');
+  if (/<\?(?!!=\s*include\('[A-Za-z]+'\);?\s*\?>)/.test(html)) throw new Error(name + '.html has a template tag the mock does not support');
+  return html.replace(/<\?!=\s*include\('([A-Za-z]+)'\);?\s*\?>/g, (m, inc) => fs.readFileSync(path.join(dir, inc + '.html'), 'utf8'));
 }
 
 /**
  * Loads the .gs files into a fresh sandbox. Code.gs is loaded BEFORE Lib.gs on purpose:
  * Apps Script does not guarantee file order, so Code.gs must not use Lib at load time.
+ * opts.bundle = true loads the two-file paste version from dist/ instead.
  */
 function loadApp(opts = {}) {
+  if (opts.bundle) opts = Object.assign({}, opts, { dir: DIST });
   const env = makeServices(opts);
   const ctx = Object.assign({}, env.services, { Date: env.SandboxDate, Math, JSON, Object, Array, String, Number, RegExp, Error, isNaN, isFinite, parseInt, parseFloat });
   vm.createContext(ctx);
-  for (const f of ['Code.gs', 'Lib.gs']) {
-    vm.runInContext(fs.readFileSync(path.join(SRC, f), 'utf8'), ctx, { filename: f });
+  for (const f of opts.bundle ? ['Code.gs'] : ['Code.gs', 'Lib.gs']) {
+    vm.runInContext(fs.readFileSync(path.join(opts.dir || SRC, f), 'utf8'), ctx, { filename: f });
   }
   env.ctx = ctx;
   env.api = (token, action, payload) => JSON.parse(ctx.api(token, action, JSON.stringify(payload || {})));
@@ -203,4 +215,4 @@ function loadApp(opts = {}) {
   return env;
 }
 
-module.exports = { loadApp, renderHtml, SRC };
+module.exports = { loadApp, renderHtml, SRC, DIST };
