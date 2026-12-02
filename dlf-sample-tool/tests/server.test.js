@@ -33,7 +33,7 @@ function seedBasics(env) {
   save('locations', { Code: 'B', 'Location Name': 'Test Club Two', Company: 'Test Company Ltd', Active: 'Yes' });
   save('staff', { Name: 'Collector One', Role: 'Collector', Active: 'Yes' });
   const users = {};
-  for (const [u, roles] of [['booker', ['Booking']], ['analyst', ['Analyst']], ['reviewer', ['Reviewer']], ['viewer', ['Viewer']]]) {
+  for (const [u, roles] of [['booker', ['Booking']], ['analyst', ['Analyst']], ['reviewer', ['Reviewer']], ['viewer', ['Viewer']], ['desk', ['Booking', 'Viewer']], ['printer', ['Reporting']]]) {
     const r = env.ok(env.admin, 'userSave', { username: u, fullName: u.toUpperCase(), roles, active: true, isNew: true });
     users[u] = env.login(u, r.tempPassword);
   }
@@ -51,8 +51,15 @@ test('setup creates tabs, seeds masters, hides private tabs, is re-runnable', ()
   assert.ok(!names.includes('Sheet1'));
   assert.equal(env.sheet('Users').hidden, true);
   assert.equal(env.rows('M_SampleTypes').length, 4);
-  assert.equal(env.rows('M_Specs').length, 9);
+  assert.equal(env.rows('M_Specs').length, 11, '9 + pH and TDS for water (switched off)');
   assert.ok(env.rows('M_Specs').every((s) => s['Limit Type'] === ''), 'limits start blank');
+  // report details from the Drive formats
+  const spec = (t, p) => env.rows('M_Specs').find((s) => s['Sample Type'] === t && s.Parameter === p);
+  assert.deepEqual([spec('WT', 'COLI').Unit, spec('WT', 'COLI')['Report Limit'], spec('WT', 'COLI')['Permissible Limit'], spec('WT', 'COLI')['Test Method']], ['/100ml', 'Absent', 'No relaxation', 'IS 15185:2016']);
+  assert.equal(spec('FD', 'TPC')['Report Limit'], '<10^6');
+  assert.equal(spec('WT', 'PH').Active, 'No');
+  assert.ok(!/Ice Cube/.test(spec('WT', 'PH').Categories) && /Drinking Water/.test(spec('WT', 'PH').Categories), 'pH not for ice');
+  assert.equal(env.rows('M_SampleTypes').find((t) => t.Code === 'WT')['Report Layout'], 'Desirable + Permissible');
   const hash = env.rows('Users')[0]['Password Hash'];
   assert.match(hash, /^[0-9a-f]{64}$/);
   // re-run keeps data and does not duplicate
@@ -225,13 +232,14 @@ test('reject, edit, register, summaries and dashboard', () => {
   const today = env.ok(users.booker, 'createBooking', Object.assign({ bookingDate: '2026-11-13' }, header, { lines: [lineWater, lineSwab, lineFood] })).codes;
 
   // edit + reject
-  env.ok(users.booker, 'updateSample', { code: today[0], category: 'Tap Water', details: 'Tap – bakery', quantity: '200', unit: 'ml', packaging: 'Plastic Container', concernedPerson: 'Chef Y', mobile: '', collectedBy: 'Collector One' });
+  assert.match(env.api(users.booker, 'updateSample', { code: today[0] }).error, /Booking users only book/);
+  env.ok(users.desk, 'updateSample', { code: today[0], category: 'Tap Water', details: 'Tap – bakery', quantity: '200', unit: 'ml', packaging: 'Plastic Container', concernedPerson: 'Chef Y', mobile: '', collectedBy: 'Collector One' });
   const after = env.ok(users.viewer, 'getSample', { code: today[0] });
   assert.equal(after.sample.details, 'Tap – bakery');
   assert.ok(after.audit.some((a) => a.action === 'Edited booking' && /quantity/.test(a.details)));
   assert.match(env.api(users.analyst, 'rejectSample', { code: today[1], reason: 'Other' }).error, /Describe/);
   env.ok(users.analyst, 'rejectSample', { code: today[1], reason: 'Container damaged / leaking' });
-  assert.match(env.api(users.booker, 'updateSample', { code: today[1] }).error, /awaiting results/);
+  assert.match(env.api(users.desk, 'updateSample', { code: today[1] }).error, /awaiting results/);
 
   // report one sample from today as Pass (no review)
   env.ok(env.admin, 'settingsSave', { values: { 'Require Review': 'No' } });
@@ -321,6 +329,11 @@ test('history import from the old sheet: formats, statuses, batches, re-runs', (
   assert.equal(s.sample.finalResult, 'Pass');
   assert.equal(s.sample.bookingDate, '2023-08-02');
   assert.equal(s.sample.reportingDate, '2023-08-10');
+  assert.equal(s.report.legacy, true, 'issued under the old sheet');
+  const printer = env.ok(env.admin, 'userSave', { username: 'printer9', fullName: 'P', roles: ['Reporting'], active: true, isNew: true });
+  const pt = env.login('printer9', printer.tempPassword);
+  assert.ok(!env.ok(pt, 'printQueue', { show: 'toPrint' }).rows.some((r) => r.code === 'LOC-A/2382/Food/1'), 'imported history is not waiting to be printed');
+  assert.equal(env.ok(pt, 'dashboard').reportsToPrint, 0);
   assert.equal(s.sample.dueDate, '2023-08-07');
   assert.equal(s.sample.mobile, '9876543210');
   assert.equal(s.sample.bookingId, 'OLD-230802-A');
@@ -540,7 +553,9 @@ test('archive: finished samples before the financial year move once, nothing is 
   assert.deepEqual(sumAfter('fy', '2026-03-20'), fyBefore);
   assert.deepEqual(sumAfter('yearly', '2026-06-01'), yearBefore);
   assert.equal(dashBefore.archivable, 5, 'the dashboard reminded the admin before…');
-  assert.deepEqual(env.ok(env.admin, 'dashboard'), Object.assign({}, dashBefore, { archivable: 0 }), '…and only that changed after');
+  assert.equal(dashBefore.reportsToPrint, 5, '(4 old reports never printed + 1 this year)');
+  assert.equal(pv.unprinted, 4, 'the preview warned that 4 approved reports were never printed');
+  assert.deepEqual(env.ok(env.admin, 'dashboard'), Object.assign({}, dashBefore, { archivable: 0, reportsToPrint: 1 }), '…and only that changed after');
   const repAfter = env.ok(env.admin, 'testReport', { bookingId: oldMixed.bookingId });
   assert.deepEqual(repAfter.samples.map((x) => x.code), reportBefore.samples.map((x) => x.code), 'a booking split between archive and live still reports in full');
   assert.deepEqual(repAfter.samples[0].results, reportBefore.samples[0].results);
@@ -556,7 +571,7 @@ test('archive: finished samples before the financial year move once, nothing is 
   assert.ok(det.audit.some((a) => a.action === 'Results entered'));
   // Archived samples are read-only
   assert.match(env.api(env.admin, 'reopen', { code: oldDone.codes[1], reason: 'x' }).error, /archived/);
-  assert.match(env.api(users.booker, 'rejectSample', { code: oldDone.codes[0], reason: 'Container damaged / leaking' }).error, /archived/);
+  assert.match(env.api(users.desk, 'rejectSample', { code: oldDone.codes[0], reason: 'Container damaged / leaking' }).error, /archived/);
   // The unfinished old sample still works normally
   env.ok(users.analyst, 'saveResults', { items: [{ code: oldMixed.codes[1], values: absent, finalResult: 'Pass' }] });
   // Re-running moves nothing more this year (the March sample just finished stays until next time)
@@ -601,4 +616,117 @@ test('archive: an interrupted run is finished by running it again, without dupli
   assert.equal(env.rows('Results').length + env.rows('Results Archive').length, totalRes);
   assert.equal(new Set(env.rows('Samples Archive').map((r) => r['Sample Code'])).size, env.rows('Samples Archive').length);
   assert.equal(env.ok(env.admin, 'getSample', { code: b.codes[0] }).results.length, 2);
+});
+
+test('reports: booking-only lock-down, Reporting role, per-category parameters, format, certificate and sent to DLF', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  const save = (master, record, isNew) => env.ok(env.admin, 'masterSave', { master, record, isNew });
+  const specRow = (t, p) => Object.assign({}, env.rows('M_Specs').find((s) => s['Sample Type'] === t && s.Parameter === p));
+  // limits, and pH switched on for water (not for ice, as in the formats)
+  save('specs', Object.assign(specRow('WT', 'COLI'), { 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent' }), false);
+  save('specs', Object.assign(specRow('WT', 'ECOLI'), { 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent' }), false);
+  save('specs', Object.assign(specRow('WT', 'PH'), { Active: 'Yes', Mandatory: 'Yes', 'Limit Type': 'Range', Min: '6.5', Max: '8.5' }), false);
+  assert.match(env.api(env.admin, 'masterSave', { master: 'specs', record: Object.assign(specRow('WT', 'TDS'), { Categories: 'Sea Water' }) }).error, /does not exist/);
+
+  // Booking-only user: books, and nothing else — on the server, not just the screen
+  const ice = { typeCode: 'WT', category: 'Ice Cube', details: 'Ice machine', quantity: '250', unit: 'ml', packaging: 'Plastic Container' };
+  const ro = { typeCode: 'WT', category: 'RO Water', details: 'Kitchen RO', quantity: '1', unit: 'L', packaging: 'Plastic Container' };
+  const b = env.ok(users.booker, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'A', concernedPerson: 'Chef X', collectedBy: 'Collector One', lines: [ro, ice] });
+  for (const a of ['dashboard', 'register', 'getSample', 'summary', 'testReport', 'printQueue']) {
+    assert.match(env.api(users.booker, a, { code: b.codes[0] }).error, /Booking users only book/, a);
+  }
+  env.ok(users.booker, 'init');
+
+  // Results entry: pH column applies to RO water, not to ice
+  const pend = env.ok(users.analyst, 'pendingResults', { typeCode: 'WT' });
+  assert.ok(pend.specs.some((sp) => sp.paramCode === 'PH'));
+  assert.deepEqual(pend.rows.find((r) => r.code === b.codes[1]).notApplicable, ['PH']);
+  assert.deepEqual(pend.rows.find((r) => r.code === b.codes[0]).notApplicable, []);
+  const absent = { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } };
+  const r1 = env.ok(users.analyst, 'saveResults', { items: [
+    { code: b.codes[0], values: absent, remarks: 'Sample complies' },          // RO: pH is mandatory → refused
+    { code: b.codes[1], values: Object.assign({ PH: { v: '7.1' } }, absent) } // ice: a pH value is ignored
+  ] });
+  assert.equal(r1.failed.length, 1);
+  assert.equal(r1.failed[0].code, b.codes[0]);
+  assert.deepEqual(env.rows('Results').filter((x) => x['Sample Code'] === b.codes[1]).map((x) => x['Parameter Code']), ['COLI', 'ECOLI']);
+  assert.match(r1.failed[0].errors.join(' '), /pH/);
+  env.ok(users.analyst, 'saveResults', { items: [{ code: b.codes[0], values: Object.assign({ PH: { v: '7.4' } }, absent), remarks: 'Sample complies' }] });
+
+  // Not reviewed yet → no report, nothing to print
+  assert.match(env.api(users.printer, 'reportData', { codes: [b.codes[0]] }).error, /not been reviewed/);
+  assert.equal(env.ok(users.printer, 'printQueue', {}).total, 0);
+  env.ok(users.reviewer, 'approve', { items: [{ code: b.codes[0] }, { code: b.codes[1] }] });
+
+  // Reporting user: queue, dashboard count, report in the water format
+  const q = env.ok(users.printer, 'printQueue', { show: 'toPrint' });
+  assert.deepEqual(q.rows.map((r) => r.code).sort(), b.codes.slice().sort());
+  assert.equal(env.ok(users.printer, 'dashboard').reportsToPrint, 2);
+  assert.equal(env.ok(users.viewer, 'dashboard').reportsToPrint, null, 'viewers do not get print counts');
+  const rep = env.ok(users.printer, 'reportData', { codes: b.codes }).reports;
+  assert.equal(rep[0].layout, 'desirable-permissible');
+  assert.equal(rep[0].legacy, false);
+  assert.equal(rep[0].standard, 'IS 10500:2012');
+  assert.equal(rep[0].sampleType, 'RO Water');
+  assert.equal(rep[0].issuedTo.name, 'Test Club One');
+  assert.equal(rep[0].attn, 'Chef X');
+  assert.equal(rep[0].quantity, '1 L');
+  assert.equal(rep[0].remarks, 'Sample complies');
+  assert.deepEqual(rep[0].rows.map((r) => [r.name, r.unit, r.result, r.limit, r.permissible, r.method]), [
+    ['Coliform Count', '/100ml', 'Absent', 'Absent', 'No relaxation', 'IS 15185:2016'],
+    ['E. coli', '/100ml', 'Absent', 'Absent', 'No relaxation', 'IS 15185:2016'],
+    ['pH Value (@ 25°C)', '-', '7.4', '6.5 - 8.5', 'No relaxation', 'IS 3025 (Part 11):2022']
+  ]);
+  assert.deepEqual(rep[1].rows.map((r) => r.name), ['Coliform Count', 'E. coli'], 'ice: no pH row');
+  // the same report comes with the sample details on screen
+  assert.deepEqual(env.ok(users.viewer, 'getSample', { code: b.codes[0] }).report.rows, rep[0].rows);
+  // A later change of masters shows on the report (e.g. a corrected test method)
+  save('specs', Object.assign(specRow('WT', 'COLI'), { 'Test Method': 'IS 15185:2016 (Rev)' }), false);
+  assert.equal(env.ok(users.printer, 'reportData', { codes: [b.codes[0]] }).reports[0].rows[0].method, 'IS 15185:2016 (Rev)');
+
+  // Only Reporting (and Admin) record printing
+  assert.match(env.api(users.analyst, 'recordPrint', { items: [{ code: b.codes[0], certificateNo: 'C-1' }] }).error, /role does not allow/);
+  assert.match(env.api(users.printer, 'recordPrint', { items: [{ code: b.codes[0], certificateNo: ' ' }] }).error, /certificate number/);
+  assert.match(env.api(users.printer, 'recordPrint', { items: [{ code: b.codes[0], certificateNo: 'C-1' }, { code: b.codes[1], certificateNo: 'c-1' }] }).error, /two reports/);
+  assert.match(env.api(users.printer, 'markSent', { codes: [b.codes[0]] }).error, /print the report/);
+  env.ok(users.printer, 'recordPrint', { items: [{ code: b.codes[0], certificateNo: 'C-1001', remarks: 'Complies with IS 10500' }, { code: b.codes[1], certificateNo: 'C-1002' }] });
+  let s0 = env.ok(users.viewer, 'getSample', { code: b.codes[0] });
+  assert.equal(s0.report.certificateNo, 'C-1001');
+  assert.equal(s0.report.remarks, 'Complies with IS 10500');
+  assert.equal(s0.report.printedBy, 'printer');
+  assert.ok(s0.audit.some((a) => a.action === 'Report printed' && /C-1001/.test(a.details)));
+  assert.equal(env.ok(users.printer, 'printQueue', { show: 'toPrint' }).total, 0);
+  assert.equal(env.ok(users.printer, 'printQueue', { show: 'notSent' }).total, 2);
+  // the same number can't go on another report; a reprint needs saying so
+  assert.match(env.api(users.printer, 'recordPrint', { items: [{ code: b.codes[1], certificateNo: 'C-1001' }], reprint: true }).error, /already recorded for sample/);
+  assert.match(env.api(users.printer, 'recordPrint', { items: [{ code: b.codes[1], certificateNo: 'C-1003' }] }).error, /Use Reprint/);
+  env.ok(users.printer, 'recordPrint', { items: [{ code: b.codes[1], certificateNo: 'C-1003' }], reprint: true });
+  assert.ok(env.ok(env.admin, 'getSample', { code: b.codes[1] }).audit.some((a) => a.action === 'Report reprinted' && /C-1003 \(was C-1002\)/.test(a.details)));
+
+  // Sent to DLF
+  assert.match(env.api(users.printer, 'markSent', { codes: [b.codes[0]], date: '2026-11-20' }).error, /not in the future/);
+  assert.match(env.api(users.printer, 'markSent', { codes: [b.codes[0]], date: '2026-11-01' }).error, /before the report was approved/);
+  env.ok(users.printer, 'markSent', { codes: [b.codes[0]], date: '2026-11-13' });
+  assert.deepEqual(env.ok(users.printer, 'printQueue', { show: 'sent' }).rows.map((r) => [r.code, r.sentOn]), [[b.codes[0], '2026-11-13']]);
+  assert.equal(env.ok(users.printer, 'dashboard').reportsNotSent, 1);
+  env.ok(users.printer, 'markSent', { codes: [b.codes[0]], sent: false });
+  assert.equal(env.ok(users.printer, 'printQueue', { show: 'sent' }).total, 0);
+  env.ok(users.printer, 'markSent', { codes: [b.codes[0]] });
+  assert.equal(env.ok(users.printer, 'printQueue', { show: 'all', q: 'c-1001' }).rows[0].sentOn, '2026-11-13');
+
+  // Reopening clears the printed report (kept in the history), so the corrected report is printed again
+  env.ok(env.admin, 'reopen', { code: b.codes[0], reason: 'Typo in pH' });
+  s0 = env.ok(env.admin, 'getSample', { code: b.codes[0] });
+  assert.equal(s0.sample.certificateNo, '');
+  assert.equal(s0.sample.sentToDlf, '');
+  assert.ok(s0.audit.some((a) => a.action === 'Reopened' && /certificate C-1001, sent to DLF on 2026-11-13/.test(a.details)));
+  assert.equal(s0.report, null);
+
+  // Customers never get reports
+  const c = env.ok(env.admin, 'userSave', { username: 'club_a', fullName: 'Club A', roles: ['Customer'], locations: ['A'], active: true, isNew: true });
+  const ct = env.login('club_a', c.tempPassword);
+  assert.match(env.api(ct, 'reportData', { codes: [b.codes[1]] }).error, /role does not allow/);
+  assert.equal(env.ok(ct, 'getSample', { code: b.codes[1] }).report, undefined);
+  assert.deepEqual(env.active.formulaWrites, []);
 });

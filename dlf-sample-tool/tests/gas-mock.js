@@ -53,8 +53,13 @@ class MockRange {
   setBackground() { return this; }
 }
 
+/**
+ * Like a real tab, a sheet has a grid (new tabs: 1,000 rows × 26 columns). Ranges outside the grid throw,
+ * as in Apps Script, so the app must add rows/columns before writing past them. Tests that fill .data
+ * directly simply get a grid at least that big.
+ */
 class MockSheet {
-  constructor(ss, name) { this.ss = ss; this.name = name; this.data = []; this.hidden = false; }
+  constructor(ss, name) { this.ss = ss; this.name = name; this.data = []; this.hidden = false; this.rows = (ss.grid || {}).rows || 1000; this.cols = (ss.grid || {}).cols || 26; }
   getName() { return this.name; }
   getLastRow() {
     for (let r = this.data.length - 1; r >= 0; r--) {
@@ -72,17 +77,38 @@ class MockSheet {
     return max;
   }
   getRange(row, col, nr, nc) {
-    if (row < 1 || col < 1) throw new Error('Range out of bounds: ' + row + ',' + col);
-    return new MockRange(this, row, col, nr || 1, nc || 1);
+    nr = nr || 1; nc = nc || 1;
+    if (row < 1 || col < 1 || nr < 1 || nc < 1) throw new Error('Range out of bounds: ' + row + ',' + col);
+    if (row + nr - 1 > this.getMaxRows() || col + nc - 1 > this.getMaxColumns()) {
+      throw new Error('Exception: The coordinates of the range are outside the dimensions of the sheet. (' + this.name + ' ' + row + ',' + col + ' ' + nr + 'x' + nc +
+        ' in ' + this.getMaxRows() + 'x' + this.getMaxColumns() + ')');
+    }
+    return new MockRange(this, row, col, nr, nc);
   }
   deleteRows(start, n) {
     if (this.ss.stats) this.ss.stats.writes++;
     // Like Sheets: a tab must keep at least one row below its frozen rows.
-    if (this.getMaxRows() - n <= (this.frozen || 0)) throw new Error('Sorry, it is not possible to delete all non-frozen rows.');
+    const max = this.getMaxRows();
+    if (max - n <= (this.frozen || 0)) throw new Error('Sorry, it is not possible to delete all non-frozen rows.');
+    if (start + n - 1 > max) throw new Error('Those rows are out of bounds.');
     this.data.splice(start - 1, n);
+    this.rows = max - n;
   }
-  getMaxRows() { return Math.max(this.data.length, this.spareTo || 0); }
-  insertRowAfter(r) { this.data.splice(r, 0, []); return this; }
+  getMaxRows() { return Math.max(this.data.length, this.rows); }
+  getMaxColumns() { return Math.max(this.cols, ...this.data.map((r) => (r ? r.length : 0)), 0); }
+  insertRowsAfter(r, n) {
+    const max = this.getMaxRows();
+    if (r < this.data.length) this.data.splice(r, 0, ...Array.from({ length: n }, () => []));
+    this.rows = max + n;
+    return this;
+  }
+  insertRowAfter(r) { return this.insertRowsAfter(r, 1); }
+  insertColumnsAfter(c, n) {
+    const max = this.getMaxColumns();
+    this.data.forEach((row) => { if (row && c < row.length) row.splice(c, 0, ...Array(n).fill('')); });
+    this.cols = max + n;
+    return this;
+  }
   setFrozenRows(n) { this.frozen = n; }
   hideSheet() { this.hidden = true; }
 }
@@ -102,6 +128,7 @@ function pad(n, w) { return String(n).padStart(w, '0'); }
 function makeServices(opts = {}) {
   const registry = {};
   const active = new MockSpreadsheet('ACTIVE');
+  if (opts.grid) active.grid = opts.grid; // e.g. { cols: 200 } to imitate a sheet that grows by itself
   active.insertSheet('Sheet1');
   registry[active.id] = active;
   const props = {};

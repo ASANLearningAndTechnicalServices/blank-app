@@ -168,6 +168,30 @@
   .report .provisional { border: 2px solid var(--fail); color: var(--fail); padding: 6px 10px; font-weight: 700; margin: 8px 0; display: inline-block; }
   .report .page-break { page-break-after: always; }
 
+  /* Test report in the lab's format (Times New Roman, A4, space at the top for the letterhead) */
+  .cert { font-family: 'Times New Roman', Times, serif; color: #000; font-size: 11pt; line-height: 1.35; }
+  .cert table { width: 100%; border-collapse: collapse; }
+  .cert table th, .cert table td { position: static; background: none; color: #000; font-family: inherit; text-transform: none; letter-spacing: normal; white-space: normal; }
+  .cert-title { text-align: center; font-weight: 700; font-size: 14pt; margin: 0 0 14pt; }
+  .cert .cert-head td { border: 0; padding: 2pt 4pt 2pt 0; vertical-align: top; font-size: 11pt; }
+  .cert-head tr.gap td { height: 10pt; }
+  .cert-head td .cert-kv td { padding: 0 4pt 2pt 0; }
+  .cert-kv td:first-child { width: 23%; white-space: nowrap; }
+  .cert-sub { text-align: center; font-weight: 700; font-size: 12pt; text-decoration: underline; margin: 18pt 0 8pt; }
+  .cert table.cert-res { width: calc(100% - 2px); margin-left: 1px; }
+  .cert .cert-res th, .cert .cert-res td, .cert .cert-res tbody tr:last-child td { border: 0.75pt solid #000; padding: 4pt 5pt; text-align: center; vertical-align: middle; }
+  .cert-res th { font-size: 11pt; font-weight: 700; }
+  .cert-res td { font-size: 10pt; }
+  .cert-remarks { margin-top: 14pt; font-size: 10pt; }
+  .cert-sign { text-align: right; font-weight: 700; font-size: 10pt; margin-top: 60pt; }
+  .cert-scroll { overflow: auto; background: #e9edf3; padding: 12px; border-radius: 8px; max-height: 75vh; }
+  .cert-sheet { width: 210mm; min-height: 297mm; padding: 35mm 25.4mm 25.4mm 20mm; box-sizing: border-box; background: #fff; margin: 0 auto; box-shadow: 0 1px 4px rgba(0,0,0,.25); position: relative; }
+  .cert-sheet::before { content: 'letterhead area'; position: absolute; top: 14mm; left: 0; right: 0; text-align: center; color: #b8c0cc; font: 12px system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+  .cert-page { page-break-after: always; break-after: page; }
+  .cert-page:last-child { page-break-after: auto; break-after: auto; }
+  td.na { text-align: center; }
+  .modal-box:has(.cert-sheet) { width: min(900px, 100%); }
+
   @media (max-width: 640px) {
     main { padding: 10px; }
     .panel { padding: 12px; }
@@ -179,7 +203,7 @@
     body.print-report #app, body.print-report #toast, body.print-report #modal { display: none !important; }
     body.print-report #print-area { display: block; }
     body:not(.print-report) .no-print, body:not(.print-report) .nav, body:not(.print-report) .topbar { display: none !important; }
-    body { background: #fff; }
+    html, body, body.print-report { background: #fff !important; }
     .panel { box-shadow: none; border: 0; padding: 0; }
     th { position: static; }
   }
@@ -312,6 +336,9 @@
   }
 
   function isCustomer() { return !!(S.init && S.init.user.customer); }
+  /** Only the Booking role: the New Booking screen and nothing else. */
+  function bookingOnly() { var r = S.init ? S.init.user.roles : []; return r.length > 0 && r.every(function (x) { return x === 'Booking'; }); }
+  function fmtDateNum(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] : (iso || ''); }
 
   function can(roles) {
     if (!roles) return true;
@@ -352,10 +379,15 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   }
 
-  function printHtml(html) {
+  function printHtml(html, pageCss) {
     $('#print-area').innerHTML = html;
     document.body.classList.add('print-report');
-    var done = function () { document.body.classList.remove('print-report'); window.removeEventListener('afterprint', done); };
+    var st = null;
+    if (pageCss) { st = document.createElement('style'); st.id = 'page-css'; st.textContent = pageCss; document.head.appendChild(st); }
+    var done = function () {
+      document.body.classList.remove('print-report'); window.removeEventListener('afterprint', done);
+      if (st && st.parentNode) st.parentNode.removeChild(st);
+    };
     window.addEventListener('afterprint', done);
     setTimeout(function () { window.print(); setTimeout(done, 1000); }, 50);
   }
@@ -442,12 +474,13 @@
 
   // ===================================================================== shell
   var VIEWS = [
-    { id: 'dashboard', label: 'Dashboard', roles: null, render: viewDashboard },
+    { id: 'dashboard', label: 'Dashboard', roles: null, render: viewDashboard, when: function () { return !bookingOnly(); } },
     { id: 'booking', label: 'New Booking', roles: ['Booking'], render: viewBooking },
-    { id: 'samples', label: 'Samples', roles: null, render: viewSamples },
+    { id: 'samples', label: 'Samples', roles: null, render: viewSamples, when: function () { return !bookingOnly(); } },
     { id: 'results', label: 'Results Entry', roles: ['Analyst'], render: viewResults },
     { id: 'review', label: 'Review', roles: ['Reviewer'], render: viewReview, when: function () { return S.init.settings.requireReview; } },
-    { id: 'reports', label: 'Reports', roles: null, render: viewReports, when: function () { return !isCustomer(); } },
+    { id: 'printing', label: 'Print Reports', roles: ['Reporting'], render: viewPrinting },
+    { id: 'reports', label: 'Reports', roles: null, render: viewReports, when: function () { return !isCustomer() && !bookingOnly(); } },
     { id: 'masters', label: 'Masters', roles: ['Admin'], render: viewMasters },
     { id: 'users', label: 'Users', roles: ['Admin'], render: viewUsers },
     { id: 'settings', label: 'Settings', roles: ['Admin'], render: viewSettings }
@@ -471,13 +504,13 @@
       bindPasswordForm(body, closeModal);
     });
     var views = visibleViews();
-    if (!views.some(function (v) { return v.id === S.view; })) S.view = 'dashboard';
+    if (!views.some(function (v) { return v.id === S.view; })) S.view = views[0].id;
     go(S.view);
   }
 
   function go(viewId, state) {
-    var v = VIEWS.filter(function (x) { return x.id === viewId; })[0];
-    if (!v || !can(v.roles)) v = VIEWS[0];
+    var shown = visibleViews();
+    var v = shown.filter(function (x) { return x.id === viewId; })[0] || shown[0];
     S.view = v.id;
     // A link with filters (e.g. a dashboard card) runs its search straight away.
     if (state) S.vs[v.id] = Object.assign({}, S.vs[v.id] || {}, state, { autoSearch: true });
@@ -527,6 +560,9 @@
         card('Due today', d.dueToday, d.dueToday ? 'warn' : '') +
         card('Reported today', d.reportedToday, 'pass') +
         '</div>' +
+        (d.reportsToPrint !== null && d.reportsToPrint !== undefined && can(['Reporting']) ? '<div class="panel-head"><h3>Test reports</h3></div><div class="cards">' +
+          card('Reports to print', d.reportsToPrint, d.reportsToPrint ? 'warn' : '', { view: 'printing', state: { show: 'toPrint' } }) +
+          card('Printed, not sent to DLF', d.reportsNotSent, d.reportsNotSent ? 'warn' : '', { view: 'printing', state: { show: 'notSent' } }) + '</div>' : '') +
         '<div class="panel-head"><h3>This month</h3></div><div class="cards">' +
         card('Samples booked', d.monthBooked) + card('Pass', d.monthPass, 'pass') + card('Fail', d.monthFail, d.monthFail ? 'fail' : '') +
         '</div>' +
@@ -857,7 +893,13 @@
             return '<tr><td>' + esc(r.paramName) + '</td><td>' + esc(r.display) + '</td><td>' + esc(r.unit) + '</td><td>' + esc(r.limit) + '</td><td>' + paramBadge(r) + '</td></tr>';
           }).join('') + '</tbody></table></div>';
       }
+      if (d.report) html += reportSection(d.report);
       var acts = [];
+      if (d.report && can(['Reporting']) && !d.archived) {
+        acts.push('<button class="btn primary" data-a="print">' + (d.report.certificateNo ? 'Reprint report' : 'Print report') + '</button>');
+        if (d.report.certificateNo && !d.report.sentToDlf) acts.push('<button class="btn" data-a="sent">Mark sent to DLF</button>');
+        if (d.report.sentToDlf) acts.push('<button class="btn" data-a="unsent">Mark not sent</button>');
+      }
       if (d.customer) {
         html += '<p class="small muted" style="margin-top:12px">The signed test report is sent to you by the laboratory.</p>';
       } else if (d.archived) {
@@ -880,6 +922,9 @@
       if ((b = $('[data-a=edit]', body))) b.addEventListener('click', function () { editSample(s, done); });
       if ((b = $('[data-a=reject]', body))) b.addEventListener('click', function () { rejectSample(s, done); });
       if ((b = $('[data-a=reopen]', body))) b.addEventListener('click', function () { reopenSample(s, done); });
+      if ((b = $('[data-a=print]', body))) b.addEventListener('click', function () { printReports([s.code], function () { if (onChange) onChange(); }); });
+      if ((b = $('[data-a=sent]', body))) b.addEventListener('click', function () { markSentDialog([s.code], true, function () { closeModal(); toast('Marked as sent to DLF.', 'success'); if (onChange) onChange(); }); });
+      if ((b = $('[data-a=unsent]', body))) b.addEventListener('click', function () { markSentDialog([s.code], false, function () { closeModal(); toast('Marked as not sent.', 'success'); if (onChange) onChange(); }); });
       if ((b = $('[data-a=report]', body))) b.addEventListener('click', function () { closeModal(); go('reports', { tab: 'report', bookingId: s.bookingId, auto: true }); });
     }).catch(function (e) { body.innerHTML = '<div class="error-text">' + esc(e.message) + '</div>'; });
   }
@@ -1018,7 +1063,10 @@
           '<div class="small muted">' + esc(s.locationName) + ' · booked ' + esc(fmtDate(s.bookingDate)) + ' · due ' + dueCell(s) + '</div>' +
           (s.status === 'Results Entered' ? '<div>' + statusBadge(s.status) + '</div>' : '') +
           (s.reviewNote ? '<div class="note">Reviewer: ' + esc(s.reviewNote) + '</div>' : '') + '<div class="row-msg"></div></td>' +
-          d.specs.map(function (sp) { return '<td>' + resultInput(sp, s.values[sp.paramCode]) + '</td>'; }).join('') +
+          d.specs.map(function (sp) {
+            if ((s.notApplicable || []).indexOf(sp.paramCode) >= 0) return '<td class="na muted small" title="Not tested for ' + esc(s.category) + '">n/a</td>';
+            return '<td>' + resultInput(sp, s.values[sp.paramCode]) + '</td>';
+          }).join('') +
           '<td><input type="text" class="rm" maxlength="300" value="' + esc(s.resultRemarks || '') + '" style="min-width:140px"></td>' +
           (review ? '' : '<td><select class="fr">' + options(['Pass', 'Fail'], '', 'Auto') + '</select><input type="text" class="or" placeholder="Reason if changed" style="margin-top:4px;min-width:140px"></td>') +
           '</tr>';
@@ -1056,6 +1104,216 @@
         });
       });
     });
+  }
+
+  // ===================================================================== printed test reports
+  var CERT_PAGE_CSS = '@page { size: A4; margin: 35mm 25.4mm 25.4mm 20mm; }'; // as the Drive formats: space at the top for the letterhead
+
+  /** One sample's test report, laid out like the lab's format for its sample type (Drive → Formats). */
+  function certHtml(r, remarks) {
+    var dp = r.layout === 'desirable-permissible', std = r.standard;
+    var to = [r.issuedTo.name, r.issuedTo.company, r.issuedTo.address].filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+    var row = function (a, b, c) { return '<tr><td>' + a + '</td><td>' + b + '</td><td>' + c + '</td></tr>'; };
+    var limitHead = dp
+      ? '<th>Desirable Limit' + (std ? '<br>(' + esc(std) + ')' : '') + '</th><th>Permissible Limit' + (std ? '<br>(' + esc(std) + ')' : '') + '</th>'
+      : '<th>Specification' + (std ? '(' + esc(std) + ')' : '') + '</th>';
+    return '<div class="cert">' +
+      '<div class="cert-title">TEST REPORT</div>' +
+      '<table class="cert-head"><colgroup><col style="width:41%"><col style="width:29%"><col style="width:30%"></colgroup><tbody>' +
+      row('<b>Issued to:</b><br>' + to.map(esc).join('<br>'), 'Reg. No.', ':' + esc(r.code)) +
+      '<tr class="gap"><td colspan="3"></td></tr>' +
+      row('<b>Kind Attn:</b><br>' + esc(r.attn), 'Date of Issue<br>Date of Sampling<br>Date of Sample Booking',
+        ':' + esc(fmtDateNum(r.issueDate)) + '<br>:' + esc(fmtDateNum(r.samplingDate)) + '<br>:' + esc(fmtDateNum(r.bookingDate))) +
+      row('<b>Sample Description:</b><br>' + esc(r.details), 'Sample Quantity<br>Sample Packaging', ':' + esc(r.quantity) + '<br>:' + esc(r.packaging)) +
+      '<tr><td colspan="3"><table class="cert-kv"><tbody><tr><td>Sample Type</td><td>:' + esc(r.sampleType) + '</td></tr>' +
+        (std ? '<tr><td>Specification Followed</td><td>:' + esc(std) + '</td></tr>' : '') + '</tbody></table></td></tr>' +
+      '</tbody></table>' +
+      '<div class="cert-sub">TEST RESULTS</div>' +
+      '<table class="cert-res"><thead><tr><th>S.No</th><th>Parameter Name</th><th>Unit</th><th>Results</th>' + limitHead + '<th>Test Method</th></tr></thead><tbody>' +
+      r.rows.map(function (x, i) {
+        return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.name) + '</td><td>' + esc(x.unit) + '</td><td>' + esc(x.result) + '</td><td>' + esc(x.limit) + '</td>' +
+          (dp ? '<td>' + esc(x.permissible) + '</td>' : '') + '<td>' + esc(x.method) + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      '<div class="cert-remarks"><b>Remarks</b>: <span class="cert-rm">' + esc(remarks === undefined ? r.remarks : remarks) + '</span></div>' +
+      '<div class="cert-sign">Authorised Signatory</div></div>';
+  }
+
+  function certSheet(r, remarks) { return '<div class="cert-scroll"><div class="cert-sheet">' + certHtml(r, remarks) + '</div></div>'; }
+
+  function printState(r) {
+    if (!r.certificateNo) return r.legacy ? '<span class="muted">Issued under the old Booking DLF sheet (no certificate number recorded here).</span>' : '<span class="badge warn">Not printed yet</span>';
+    return 'Printed on certificate <b class="mono">' + esc(r.certificateNo) + '</b>' + (r.printedBy ? ' by ' + esc(r.printedBy) : '') + (r.printedAt ? ' on ' + esc(fmtDate(r.printedAt.slice(0, 10))) : '') +
+      ' · ' + (r.sentToDlf ? '<span class="badge pass">Sent to DLF ' + esc(fmtDate(r.sentOn)) + '</span>' : '<span class="badge warn">Not sent to DLF</span>');
+  }
+
+  function reportSection(r) {
+    return '<h4 style="margin-top:16px">Test report</h4><div class="small" id="dt-print-state" style="margin-bottom:8px">' + printState(r) + '</div>' + certSheet(r);
+  }
+
+  /** Preview → print → certificate numbers. `after` runs once numbers are saved. */
+  function printReports(codes, after) {
+    var body = openModal(codes.length > 1 ? 'Print ' + codes.length + ' test reports' : 'Print test report', loading);
+    call('reportData', { codes: codes }).then(function (d) {
+      var reports = d.reports;
+      var rm = {};
+      reports.forEach(function (r) { rm[r.code] = r.remarks; });
+      var preview = function () {
+        body.innerHTML = '<div class="callout small">Load your numbered report sheets (with letterhead) in the printer. Each report prints on its own sheet; ' +
+          'the top 3.5 cm is left free for the letterhead. Check the remarks, then print.</div>' +
+          reports.map(function (r) {
+            return '<div class="cert-block" data-code="' + esc(r.code) + '"><div class="panel-head" style="margin-top:12px"><h4>' + esc(r.code) + ' · ' + esc(r.sampleType) + '</h4>' +
+              (r.certificateNo ? '<span class="small muted">already printed on certificate ' + esc(r.certificateNo) + '</span>' : '') + '</div>' +
+              field('Remarks (printed on the report)', '<input type="text" class="pr-rm" maxlength="300" value="' + esc(rm[r.code]) + '">') +
+              certSheet(r, rm[r.code]) + '</div>';
+          }).join('') +
+          '<div class="actions"><button class="btn primary" id="pr-print">Print ' + (reports.length > 1 ? reports.length + ' reports' : 'report') + '</button></div>';
+        $$('.cert-block', body).forEach(function (blk) {
+          var code = blk.getAttribute('data-code');
+          $('.pr-rm', blk).addEventListener('input', function () { rm[code] = this.value; $('.cert-rm', blk).textContent = this.value; });
+        });
+        $('#pr-print', body).addEventListener('click', doPrint);
+      };
+      var doPrint = function () {
+        printHtml(reports.map(function (r) { return '<div class="cert-page">' + certHtml(r, rm[r.code]) + '</div>'; }).join(''), CERT_PAGE_CSS);
+        certStep();
+      };
+      var certStep = function () {
+        var again = reports.filter(function (r) { return r.certificateNo; });
+        body.innerHTML = '<div class="callout small">Enter the certificate number printed on each sheet. ' +
+          (reports.length > 1 ? 'Type the first one and press <b>Fill the rest in order</b> if the sheets were used in sequence.' : '') + '</div>' +
+          (again.length ? '<div class="callout warn small">Printed before: ' + again.map(function (r) { return esc(r.code) + ' (certificate ' + esc(r.certificateNo) + ')'; }).join(', ') +
+            '. Saving records a reprint on the new number; the old number stays in the history.</div>' : '') +
+          '<div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Sample</th><th>Certificate number</th></tr></thead><tbody>' +
+          reports.map(function (r) {
+            return '<tr data-code="' + esc(r.code) + '"><td class="mono">' + esc(r.code) + '</td><td>' + esc(r.sampleType) + ' – ' + esc(r.details) + '</td>' +
+              '<td><input type="text" class="pr-cert" maxlength="40" style="min-width:140px"></td></tr>';
+          }).join('') + '</tbody></table></div>' +
+          '<div class="actions"><button class="btn primary" id="pr-save">Save certificate numbers</button>' +
+          (reports.length > 1 ? '<button class="btn" id="pr-seq">Fill the rest in order</button>' : '') +
+          '<button class="btn" id="pr-again">Back to preview / print again</button><button class="btn" id="pr-later">Enter later</button></div>';
+        var inputs = $$('.pr-cert', body);
+        if (inputs[0]) inputs[0].focus();
+        if ($('#pr-seq', body)) $('#pr-seq', body).addEventListener('click', function () {
+          var m = /^(.*?)(\d+)(\D*)$/.exec(inputs[0].value.trim());
+          if (!m) { toast('Type the first certificate number (ending in digits) first.', 'error'); return; }
+          inputs.forEach(function (inp, i) {
+            if (i === 0) return;
+            var n = String(+m[2] + i);
+            while (n.length < m[2].length) n = '0' + n;
+            inp.value = m[1] + n + m[3];
+          });
+        });
+        $('#pr-again', body).addEventListener('click', preview);
+        $('#pr-later', body).addEventListener('click', function () { closeModal(); toast('Not recorded. The reports stay under "To print" until their certificate numbers are entered.', 'error'); });
+        $('#pr-save', body).addEventListener('click', function () {
+          var items = $$('tr[data-code]', body).map(function (tr) {
+            var code = tr.getAttribute('data-code');
+            return { code: code, certificateNo: $('.pr-cert', tr).value.trim(), remarks: rm[code] };
+          });
+          if (items.some(function (x) { return !x.certificateNo; })) { toast('Enter a certificate number for every report.', 'error'); return; }
+          run(this, function () {
+            return call('recordPrint', { items: items, reprint: again.length > 0 }).then(function (res) {
+              closeModal();
+              toast('Certificate number' + (res.recorded > 1 ? 's' : '') + ' saved.', 'success');
+              if (after) after();
+            });
+          });
+        });
+      };
+      preview();
+    }).catch(function (e) { body.innerHTML = '<div class="error-text">' + esc(e.message) + '</div>'; });
+  }
+
+  function markSentDialog(codes, sent, after) {
+    if (!sent) {
+      if (!confirm('Mark ' + codes.length + ' report(s) as NOT sent to DLF?')) return;
+      call('markSent', { codes: codes, sent: false }).then(after).catch(function (e) { toast(e.message, 'error'); });
+      return;
+    }
+    var body = openModal('Sent to DLF team', '<form id="ms-form">' + field('Date sent', '<input type="date" name="date" value="' + esc(today()) + '" max="' + esc(today()) + '">') +
+      '<p class="small muted">' + codes.length + ' report(s) will be marked as sent to the DLF team on this date.</p>' +
+      '<div class="actions"><button class="btn primary" type="submit" id="ms-save">Mark sent</button></div></form>');
+    $('#ms-form', body).addEventListener('submit', function (e) {
+      e.preventDefault();
+      var date = e.target.elements.date.value;
+      run($('#ms-save', body), function () { return call('markSent', { codes: codes, sent: true, date: date }).then(function () { closeModal(); after(); }); });
+    });
+  }
+
+  function viewPrinting(main, st) {
+    var TABS = [['toPrint', 'To print'], ['notSent', 'Printed, not sent'], ['sent', 'Sent to DLF'], ['all', 'All']];
+    main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Print Reports</h2><span class="muted small">Reviewed and approved samples, one report each, in the format of its sample type.</span></div>' +
+      '<div id="pq-tabs" class="tabs"></div><form id="pq-form" class="grid">' +
+      field('Location', '<select name="locationCode">' + options(allLocOptions(), st.locationCode, 'All') + '</select>') +
+      field('Sample type', '<select name="typeCode">' + options(allTypeOptions(), st.typeCode, 'All') + '</select>') +
+      field('Approved from', '<input type="date" name="from" value="' + esc(st.from || '') + '">') +
+      field('Approved to', '<input type="date" name="to" value="' + esc(st.to || '') + '">') +
+      field('Search', '<input type="text" name="q" value="' + esc(st.q || '') + '" placeholder="Code, details, certificate…">') +
+      '</form><div class="actions"><button class="btn" id="pq-go">Search</button></div></div>' +
+      '<div id="pq-out"><div class="panel empty">Pick a list above.</div></div>';
+    var form = $('#pq-form', main);
+    var tabs = function () {
+      $('#pq-tabs', main).innerHTML = TABS.map(function (t) { return '<button type="button" data-t="' + t[0] + '" class="' + (st.loaded && st.show === t[0] ? 'active' : '') + '">' + t[1] + '</button>'; }).join('');
+      $$('#pq-tabs button', main).forEach(function (b) { b.addEventListener('click', function () { st.show = b.getAttribute('data-t'); load(); }); });
+    };
+    var load = function (btn) {
+      ['locationCode', 'typeCode', 'from', 'to', 'q'].forEach(function (k) { st[k] = form.elements[k].value; });
+      st.show = st.show || 'toPrint';
+      st.loaded = true;
+      tabs();
+      var out = $('#pq-out', main);
+      out.innerHTML = loading;
+      return run(btn || null, function () {
+        return call('printQueue', { show: st.show, locationCode: st.locationCode, typeCode: st.typeCode, from: st.from, to: st.to, q: st.q }).then(function (d) { renderQueue(out, d); });
+      });
+    };
+    var renderQueue = function (out, d) {
+      if (!d.rows.length) {
+        out.innerHTML = '<div class="panel empty">' + (st.show === 'toPrint' ? 'No approved reports are waiting to be printed.' : 'Nothing here.') + '</div>';
+        return;
+      }
+      out.innerHTML = '<div class="panel"><div class="actions" style="margin-top:0;margin-bottom:10px">' +
+        '<button class="btn primary" id="pq-print" disabled>Preview &amp; print selected</button>' +
+        (st.show !== 'toPrint' ? '<button class="btn" id="pq-sent" disabled>Mark sent to DLF</button>' : '') +
+        (st.show === 'sent' || st.show === 'all' ? '<button class="btn" id="pq-unsent" disabled>Mark not sent</button>' : '') +
+        '<span class="muted small" id="pq-count">Showing ' + d.rows.length + (d.total > d.rows.length ? ' of ' + d.total : '') + '. Tick reports, then choose an action.</span></div>' +
+        '<div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="pq-all" title="Select all"></th><th>Sample code</th><th>Approved</th><th>Location</th><th>Sample</th><th>Result</th><th>Certificate</th><th>Sent to DLF</th></tr></thead><tbody>' +
+        d.rows.map(function (r) {
+          return '<tr class="clickable" data-code="' + esc(r.code) + '"><td><input type="checkbox" class="pq-sel" value="' + esc(r.code) + '"' + (r.certificateNo ? ' data-printed="1"' : '') + '></td>' +
+            '<td class="mono nowrap">' + esc(r.code) + '</td><td class="nowrap">' + esc(fmtDate(r.reportingDate)) + '</td><td>' + esc(r.locationName) + '</td>' +
+            '<td>' + esc(r.typeName) + (r.category ? ' – ' + esc(r.category) : '') + '<div class="small muted">' + esc(r.details) + '</div></td><td>' + resultBadge(r.finalResult) + '</td>' +
+            '<td class="mono">' + esc(r.certificateNo || '') + '</td><td class="nowrap">' + (r.sentToDlf ? esc(fmtDate(r.sentOn)) : (r.certificateNo ? '<span class="muted">No</span>' : '')) + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      var sel = function () { return $$('.pq-sel', out).filter(function (c) { return c.checked; }); };
+      var sync = function () {
+        var n = sel().length;
+        $('#pq-print', out).disabled = !n;
+        if ($('#pq-sent', out)) $('#pq-sent', out).disabled = !n;
+        if ($('#pq-unsent', out)) $('#pq-unsent', out).disabled = !n;
+        $('#pq-count', out).textContent = n ? n + ' selected.' : 'Showing ' + d.rows.length + '. Tick reports, then choose an action.';
+      };
+      $$('.pq-sel', out).forEach(function (c) { c.addEventListener('click', function (e) { e.stopPropagation(); sync(); }); });
+      $('#pq-all', out).addEventListener('click', function () { var on = this.checked; $$('.pq-sel', out).forEach(function (c) { c.checked = on; }); sync(); });
+      $$('tr[data-code]', out).forEach(function (tr) {
+        tr.addEventListener('click', function (e) { if (e.target.tagName === 'INPUT') return; openSample(tr.getAttribute('data-code'), function () { load(); }); });
+      });
+      var codes = function () { return sel().map(function (c) { return c.value; }); };
+      $('#pq-print', out).addEventListener('click', function () {
+        if (codes().length > 50) { toast('Print at most 50 reports at a time.', 'error'); return; }
+        printReports(codes(), function () { load(); });
+      });
+      if ($('#pq-sent', out)) $('#pq-sent', out).addEventListener('click', function () {
+        if (sel().some(function (c) { return !c.getAttribute('data-printed'); })) { toast('Only printed reports (with a certificate number) can be marked as sent.', 'error'); return; }
+        markSentDialog(codes(), true, function () { toast('Marked as sent to DLF.', 'success'); load(); });
+      });
+      if ($('#pq-unsent', out)) $('#pq-unsent', out).addEventListener('click', function () {
+        markSentDialog(codes(), false, function () { toast('Marked as not sent.', 'success'); load(); });
+      });
+    };
+    $('#pq-go', main).addEventListener('click', function () { load(this); });
+    form.addEventListener('submit', function (e) { e.preventDefault(); load($('#pq-go', main)); });
+    tabs();
+    if (st.autoSearch) { st.autoSearch = false; load(); }
   }
 
   // ===================================================================== review
@@ -1406,7 +1664,7 @@
   function viewUsers(main) {
     return call('userList').then(function (d) {
       main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Users</h2><button class="btn primary" id="us-add">+ Add user</button></div>' +
-        '<div class="callout small">Roles — <b>Booking</b>: create/edit bookings · <b>Analyst</b>: enter results · <b>Reviewer</b>: approve results · <b>Viewer</b>: dashboards and reports only · <b>Admin</b>: everything, including masters, users and settings · ' +
+        '<div class="callout small">Roles — <b>Booking</b>: create bookings (with no other role, they see only New Booking) · <b>Analyst</b>: enter results · <b>Reviewer</b>: approve results · <b>Reporting</b>: print approved test reports, record certificate numbers, mark sent to DLF · <b>Viewer</b>: dashboards and reports only · <b>Admin</b>: everything, including masters, users and settings · ' +
         '<b>Customer</b>: only completed samples of their own locations and a pass/fail dashboard; no result values and no reports.</div>' +
         '<div class="table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Roles</th><th>Active</th><th>Last sign-in</th><th></th></tr></thead><tbody>' +
         d.rows.map(function (u, i) {
@@ -1498,6 +1756,7 @@
               ? 'Ready to archive ' + r.samples + ' finished sample(s) booked before ' + fmtDate(r.cutoff) + ' (start of ' + r.fy + '), with ' + r.results + ' result row(s) and ' + r.audit + ' history row(s).'
               : 'Nothing to archive: no finished samples booked before ' + fmtDate(r.cutoff) + ' (start of ' + r.fy + ') remain in the live tabs.') +
               (r.keepOld ? '\n' + r.keepOld + ' older sample(s) are still open and will stay live until they are finished.' : '') +
+              (r.unprinted ? '\nNote: ' + r.unprinted + ' approved report(s) among them were never printed (no certificate number). Print them first under Print Reports, or they move to the archive unprinted.' : '') +
               '\nLive samples now: ' + r.liveSamples + '.';
             $('#st-arch-run', main).disabled = !r.samples;
           });

@@ -37,7 +37,7 @@ async function shot(page, name) {
     await page.click('#lg-btn');
     await page.waitForSelector('#nav button.active');
     await page.waitForSelector('.card .v');
-    assert.equal(await page.locator('#nav button').count(), 9);
+    assert.equal(await page.locator('#nav button').count(), 10);
     await shot(page, '01-dashboard');
     step('login + dashboard');
 
@@ -302,6 +302,117 @@ async function shot(page, name) {
     await page.waitForSelector('#st-ex');
     assert.match(await page.textContent('#st-ex'), /^DLF\/A\/\d{6}\/WT\/00001$/);
     step('settings');
+
+    // ---- Booking-only user: New Booking and nothing else
+    const newUser = async (username, roles) => {
+      await page.click('#nav button[data-view=users]');
+      await page.click('#us-add');
+      await page.fill('#ue-form [name=username]', username);
+      await page.fill('#ue-form [name=fullName]', username.toUpperCase());
+      for (const r of roles) await page.check('#ue-form input[value=' + r + ']');
+      await page.click('#ue-save');
+      await page.waitForSelector('.temp-pass');
+      const temp = (await page.textContent('.temp-pass')).trim();
+      await page.click('#modal-body [data-action=close-modal]');
+      const p = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+      p.on('pageerror', (e) => errors.push('pageerror(' + username + '): ' + e.message));
+      p.on('console', (m) => { if (m.type() === 'error') errors.push('console(' + username + '): ' + m.text()); });
+      p.on('dialog', (d) => d.accept());
+      await p.goto(url);
+      await p.fill('#lg-user', username);
+      await p.fill('#lg-pass', temp);
+      await p.click('#lg-btn');
+      await p.waitForSelector('#pw-form');
+      await p.fill('#pw-cur', temp);
+      await p.fill('#pw-new', 'Password123');
+      await p.fill('#pw-new2', 'Password123');
+      await p.click('#pw-btn');
+      await p.waitForSelector('#nav button.active');
+      return p;
+    };
+    {
+      const bk = await newUser('desk1', ['Booking']);
+      assert.deepEqual(await bk.locator('#nav button').allTextContents(), ['New Booking'], 'booking-only: one tab');
+      await bk.waitForSelector('#bk-form');
+      await shot(bk, '21-booking-only');
+      await bk.close();
+    }
+    step('booking-only user sees only New Booking');
+
+    // ---- Reporting user: print approved reports in the format, record certificate numbers, mark sent
+    {
+      const rp = await newUser('report1', ['Reporting']);
+      assert.deepEqual(await rp.locator('#nav button').allTextContents(), ['Dashboard', 'Samples', 'Print Reports', 'Reports']);
+      await rp.waitForSelector('.card:has-text("Reports to print")');
+      const toPrint = Number(await rp.locator('.card:has-text("Reports to print") .v').textContent());
+      assert.ok(toPrint >= 2, 'approved demo samples wait for printing: ' + toPrint);
+      await rp.click('.card:has-text("Reports to print")');
+      await rp.waitForSelector('#pq-out tr[data-code]');
+      assert.equal(await rp.locator('#pq-out tr[data-code]').count(), toPrint);
+      // pick the two water reports of the first booking
+      const waterRows = rp.locator('#pq-out tr[data-code]:has-text("Water")');
+      const codes = [await waterRows.nth(0).getAttribute('data-code'), await waterRows.nth(1).getAttribute('data-code')];
+      for (const c of codes) await rp.check('#pq-out tr[data-code="' + c + '"] .pq-sel');
+      await rp.evaluate(() => { window.print = () => { window.__printed = { html: document.getElementById('print-area').innerHTML, css: (document.getElementById('page-css') || {}).textContent }; }; });
+      await rp.click('#pq-print');
+      await rp.waitForSelector('#modal-body .cert-sheet');
+      assert.equal(await rp.locator('#modal-body .cert-sheet').count(), 2);
+      const sheet = await rp.locator('#modal-body .cert-sheet').first().textContent();
+      for (const t of ['TEST REPORT', 'Issued to:', 'Reg. No.', codes[0], 'Kind Attn:', 'Date of Issue', 'Date of Sampling', 'Date of Sample Booking',
+        'Sample Description:', 'Sample Quantity', 'Sample Packaging', 'Specification Followed', 'IS 10500:2012', 'TEST RESULTS', 'Desirable Limit', 'Permissible Limit',
+        'Test Method', 'Coliform Count', '/100ml', 'IS 15185:2016', 'No relaxation', 'Remarks', 'Authorised Signatory']) assert.ok(sheet.includes(t), 'report shows ' + t);
+      await rp.fill('#modal-body .cert-block >> nth=0 >> .pr-rm', 'Complies with IS 10500:2012');
+      assert.match(await rp.locator('#modal-body .cert-sheet').first().textContent(), /Remarks: Complies with IS 10500:2012/);
+      await shot(rp, '22-report-preview');
+      await rp.click('#pr-print');
+      await rp.waitForFunction(() => window.__printed);
+      const printed = await rp.evaluate(() => window.__printed);
+      assert.ok(printed && /cert-page/.test(printed.html), 'print sent the formatted pages');
+      assert.equal((printed.html.match(/class="cert-page"/g) || []).length, 2, 'one page per report');
+      assert.match(printed.css, /margin: 35mm 25.4mm 25.4mm 20mm/);
+      // PDF of exactly what goes to the printer, to compare with the Drive format
+      if (shots) {
+        await rp.evaluate((p) => {
+          document.getElementById('print-area').innerHTML = p.html;
+          const st = document.createElement('style'); st.id = 'pdf-css'; st.textContent = p.css; document.head.appendChild(st);
+          document.body.classList.add('print-report');
+        }, printed);
+        await rp.pdf({ path: path.join(shots, 'printed-reports.pdf'), preferCSSPageSize: true, printBackground: true });
+        await rp.evaluate(() => { document.body.classList.remove('print-report'); document.getElementById('pdf-css').remove(); });
+      }
+      // certificate numbers, filled in sequence
+      await rp.waitForSelector('.pr-cert');
+      await rp.fill('.pr-cert >> nth=0', 'FRAC/26/00451');
+      await rp.click('#pr-seq');
+      assert.equal(await rp.inputValue('.pr-cert >> nth=1'), 'FRAC/26/00452');
+      await shot(rp, '23-certificate-numbers');
+      await rp.click('#pr-save');
+      await rp.waitForSelector('#pq-out tr[data-code], #pq-out .empty');
+      await rp.waitForFunction((cs) => !cs.some((c) => document.querySelector('#pq-out tr[data-code="' + c + '"]')), codes);
+      assert.equal(app.rows('Samples').find((r) => r['Sample Code'] === codes[0])['Certificate No'], 'FRAC/26/00451');
+      assert.equal(app.rows('Samples').find((r) => r['Sample Code'] === codes[0])['Report Remarks'], 'Complies with IS 10500:2012');
+      assert.equal(app.rows('Samples').find((r) => r['Sample Code'] === codes[1])['Certificate No'], 'FRAC/26/00452');
+      // printed, not sent → mark sent
+      await rp.click('#pq-tabs button[data-t=notSent]');
+      await rp.waitForSelector('#pq-out tr[data-code="' + codes[0] + '"]');
+      for (const c of codes) await rp.check('#pq-out tr[data-code="' + c + '"] .pq-sel');
+      await rp.click('#pq-sent');
+      await rp.waitForSelector('#ms-form');
+      await rp.click('#ms-save');
+      await rp.waitForFunction(() => !document.querySelector('#modal:not(.hidden)'));
+      await rp.click('#pq-tabs button[data-t=sent]');
+      await rp.waitForSelector('#pq-out tr[data-code="' + codes[0] + '"]');
+      assert.equal(app.rows('Samples').find((r) => r['Sample Code'] === codes[1])['Sent To DLF'], 'Yes');
+      await shot(rp, '24-sent-to-dlf');
+      // the report also shows when the sample is opened
+      await rp.click('#pq-out tr[data-code="' + codes[0] + '"] td:nth-child(2)');
+      await rp.waitForSelector('#modal-body .cert-sheet');
+      assert.match(await rp.textContent('#dt-print-state'), /FRAC\/26\/00451.*Sent to DLF/);
+      assert.equal(await rp.locator('#modal-body [data-a=print]').textContent(), 'Reprint report');
+      await shot(rp, '25-sample-with-report');
+      await rp.close();
+    }
+    step('reporting: preview in format, print, certificate numbers, sent to DLF');
 
     // ---- Archiving the previous financial year
     {

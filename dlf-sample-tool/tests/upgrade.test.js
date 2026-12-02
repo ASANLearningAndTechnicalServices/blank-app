@@ -19,7 +19,8 @@ function snapshot(env) {
 }
 
 test('upgrade from the first pasted version keeps every user and every row', () => {
-  const old = loadApp({ now: () => NOW, files: [V1] });
+  // The first version wrote 38 columns without widening the tab; if your sheet was set up with it, Sheets grew the grid.
+  const old = loadApp({ now: () => NOW, files: [V1], grid: { cols: 60 } });
   const m = /username: admin\s+temporary password: (\S+)/.exec(old.ctx.setup());
   let t = old.ok(null, 'login', { username: 'admin', password: m[1] }).token;
   old.ok(t, 'changePassword', { current: m[1], next: 'AdminPass123' });
@@ -55,6 +56,8 @@ test('upgrade from the first pasted version keeps every user and every row', () 
 
   // ---- the upgrade: same spreadsheet, properties and cache; new code
   const env = loadApp({ reuse: old, files: undefined });
+  env.active.grid = null; // from here on, new tabs are the normal 1,000 × 26 and nothing grows by itself
+  env.active.getSheets().forEach((sh) => { sh.cols = sh.getMaxColumns(); sh.rows = sh.getMaxRows(); });
   // Reading changes nothing in the sheet
   for (const u of Object.keys(pw)) env.ok(null, 'login', { username: u, password: pw[u] });
   const admin2 = env.ok(null, 'login', { username: 'admin', password: 'AdminPass123' }).token;
@@ -63,8 +66,24 @@ test('upgrade from the first pasted version keeps every user and every row', () 
   const newDetail = env.ok(admin2, 'getSample', { code: b1.codes[1] });
   const newSummary = env.ok(admin2, 'summary', { kind: 'monthly', date: '2026-11-13' });
   const newReport = env.ok(admin2, 'testReport', { bookingId: b1.bookingId });
-  const auditOnly = (snap) => { const c = Object.assign({}, snap); delete c.Audit; return c; };
-  assert.deepEqual(auditOnly(snapshot(env)), auditOnly(before), 'logging in and reading changed no stored data');
+  // Existing cells are untouched; the only change allowed is new (empty) columns added at the right-hand end.
+  const sameExceptNewColumns = (now, was) => {
+    for (const tab of Object.keys(was)) {
+      if (tab === 'Audit') continue;
+      const w = was[tab], n = now[tab];
+      assert.ok(n, tab + ' still there');
+      const width = w[0] ? w[0].length : 0;
+      assert.equal(n.length, w.length, tab + ': same number of rows');
+      n.forEach((row, i) => {
+        assert.deepEqual(row.slice(0, width).map((v) => (v === undefined ? '' : v)), (w[i] || []).slice(0, width).map((v) => (v === undefined ? '' : v)), tab + ' row ' + (i + 1));
+        if (i > 0) row.slice(width).forEach((v) => assert.ok(v === '' || v === undefined, tab + ' row ' + (i + 1) + ': new columns start empty'));
+      });
+      newColumns[tab] = (n[0] || []).slice(width);
+    }
+  };
+  const newColumns = {};
+  sameExceptNewColumns(snapshot(env), before);
+  assert.deepEqual(newColumns.Users, ['Locations'], 'Users gains only the Locations column (on the first sign-in write)');
   assert.deepEqual(snapshot(env).Audit.slice(0, before.Audit.length), before.Audit, 'history only appended to');
 
   // Same answers as before (new fields may be added, nothing removed or changed)
@@ -109,5 +128,20 @@ test('upgrade from the first pasted version keeps every user and every row', () 
   const rowsBefore = snapshot(env);
   env.ctx.setup();
   const rowsAfter = snapshot(env);
-  for (const k of ['Samples', 'Results', 'Users', 'M_Locations', 'M_SampleTypes', 'M_Specs', 'M_Staff', 'Counters']) if (rowsBefore[k]) assert.deepEqual(rowsAfter[k], rowsBefore[k], k);
+  // Data tabs: identical, apart from new (empty) columns at the end
+  for (const k of ['Samples', 'Results', 'Users', 'M_Locations', 'M_Staff', 'Counters']) {
+    const w = rowsBefore[k], n = rowsAfter[k], width = w[0].length;
+    assert.equal(n.length, w.length, k + ' rows');
+    n.forEach((row, i) => {
+      assert.deepEqual(row.slice(0, width).map((v) => (v === undefined ? '' : v)), w[i].slice(0, width).map((v) => (v === undefined ? '' : v)), k + ' row ' + (i + 1));
+      if (i > 0) row.slice(width).forEach((v) => assert.ok(v === '' || v === undefined, k + ': new columns start empty'));
+    });
+  }
+  // Report details from the formats: only empty cells filled and rows added; nothing filled in is changed
+  for (const k of ['M_SampleTypes', 'M_Specs', 'M_Parameters']) {
+    const w = rowsBefore[k], n = rowsAfter[k];
+    assert.ok(n.length >= w.length, k);
+    w.forEach((row, i) => row.forEach((v, c) => { if (v !== '' && v !== undefined) assert.equal(n[i][c], v, k + ' row ' + (i + 1) + ' col ' + (c + 1) + ' unchanged'); }));
+  }
+  assert.equal(env.rows('Samples').find((r) => r['Sample Code'] === b1.codes[0])['Certificate No'], '', 'certificate starts blank');
 });

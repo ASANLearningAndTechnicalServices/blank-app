@@ -40,7 +40,8 @@ function createDemo() {
   save('locations', { Code: 'C', 'Location Name': 'Demo Staff Cafeteria', Company: 'Demo Hospitality Ltd', 'Sort Order': 3, Active: 'Yes' });
   save('staff', { Name: 'Collector One', Role: 'Collector', Active: 'Yes' });
   save('staff', { Name: 'Collector Two', Role: 'Collector', Active: 'Yes' });
-  const spec = (t, p, x) => app.ok(admin, 'masterSave', { master: 'specs', record: Object.assign({ 'Sample Type': t, Parameter: p, Mandatory: 'Yes', Active: 'Yes' }, x) });
+  // keeps what Setup filled in from the report formats (unit, report limit, test method)
+  const spec = (t, p, x) => app.ok(admin, 'masterSave', { master: 'specs', record: Object.assign({}, app.rows('M_Specs').find((r) => r['Sample Type'] === t && r.Parameter === p) || {}, { 'Sample Type': t, Parameter: p, Mandatory: 'Yes', Active: 'Yes' }, x) });
   spec('WT', 'COLI', { 'Result Type': 'Qualitative', Options: 'Absent|Present', 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent', 'Sort Order': 5 });
   spec('WT', 'ECOLI', { 'Result Type': 'Qualitative', Options: 'Absent|Present', 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent', 'Sort Order': 6 });
   app.ok(admin, 'userSave', { username: 'demo', fullName: 'Demo Viewer', roles: ['Viewer'], active: true, isNew: true });

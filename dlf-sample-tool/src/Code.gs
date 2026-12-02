@@ -11,9 +11,13 @@
 
 var APP_NAME = 'DLF Sample Tool';
 var APP_VERSION = '1.0.0';
-var ROLES = ['Admin', 'Booking', 'Analyst', 'Reviewer', 'Viewer', 'Customer'];
+var ROLES = ['Admin', 'Booking', 'Analyst', 'Reviewer', 'Reporting', 'Viewer', 'Customer'];
+/** A user whose only role is Booking sees the New Booking screen and nothing else. */
+var BOOKING_ONLY_ACTIONS = ['init', 'logout', 'changePassword', 'createBooking'];
 /** Customers see only reported samples of their own locations, without result values or reports. */
 var CUSTOMER_ACTIONS = ['init', 'logout', 'changePassword', 'dashboard', 'register', 'getSample'];
+/** 'Results By' / 'Reviewed By' of samples imported from the old Booking DLF sheet. */
+var LEGACY_USER = 'old sheet';
 var STATUS = { BOOKED: 'Booked', ENTERED: 'Results Entered', REPORTED: 'Reported', REJECTED: 'Rejected' };
 
 // --------------------------------------------------------------------------------------
@@ -27,10 +31,11 @@ var SHEETS = {
     dates: { 'Last Login': 'datetime', 'Created At': 'datetime' }, hidden: true
   },
   M_Locations: { cols: ['Code', 'Location Name', 'Company', 'Address', 'Contact Person', 'Contact Mobile', 'Sort Order', 'Active'] },
-  M_SampleTypes: { cols: ['Code', 'Name', 'TAT Days', 'Default Packaging', 'Default Quantity', 'Default Unit', 'Batch Details', 'Sort Order', 'Active'] },
+  M_SampleTypes: { cols: ['Code', 'Name', 'TAT Days', 'Default Packaging', 'Default Quantity', 'Default Unit', 'Batch Details', 'Sort Order', 'Active', 'Report Standard', 'Report Layout'] },
   M_SampleCategories: { cols: ['Sample Type', 'Category', 'Sort Order', 'Active'] },
   M_Parameters: { cols: ['Code', 'Name', 'Method', 'Sort Order', 'Active'] },
-  M_Specs: { cols: ['Sample Type', 'Parameter', 'Result Type', 'Options', 'Unit', 'Limit Type', 'Min', 'Max', 'Allowed Values', 'Mandatory', 'Sort Order', 'Active'] },
+  M_Specs: { cols: ['Sample Type', 'Parameter', 'Result Type', 'Options', 'Unit', 'Limit Type', 'Min', 'Max', 'Allowed Values', 'Mandatory', 'Sort Order', 'Active',
+    'Categories', 'Report Limit', 'Permissible Limit', 'Test Method'] },
   M_Packaging: { cols: ['Name', 'Sort Order', 'Active'] },
   M_Units: { cols: ['Name', 'Sort Order', 'Active'] },
   M_Staff: { cols: ['Name', 'Role', 'Mobile', 'Email', 'Sort Order', 'Active'] },
@@ -40,10 +45,12 @@ var SHEETS = {
       'Category', 'Sample Details', 'Quantity', 'Unit', 'Packaging', 'Batch No', 'Mfg Date', 'Exp Date', 'Concerned Person', 'Mobile',
       'Collected By', 'Booking Remarks', 'Due Date', 'Status', 'Auto Result', 'Final Result', 'Override Reason', 'Result Remarks',
       'Results By', 'Results At', 'Reviewed By', 'Reviewed At', 'Reporting Date', 'Review Note', 'Reject Reason',
-      'Created By', 'Created At', 'Updated By', 'Updated At', 'Result Summary'],
+      'Created By', 'Created At', 'Updated By', 'Updated At', 'Result Summary',
+      'Certificate No', 'Printed By', 'Printed At', 'Report Remarks', 'Sent To DLF', 'Sent On', 'Sent By'],
     dates: {
       'Booking Date': 'date', 'Mfg Date': 'date', 'Exp Date': 'date', 'Due Date': 'date', 'Reporting Date': 'date',
-      'Results At': 'datetime', 'Reviewed At': 'datetime', 'Created At': 'datetime', 'Updated At': 'datetime'
+      'Results At': 'datetime', 'Reviewed At': 'datetime', 'Created At': 'datetime', 'Updated At': 'datetime',
+      'Printed At': 'datetime', 'Sent On': 'date'
     }
   },
   Results: {
@@ -76,7 +83,10 @@ var SAMPLE_FIELDS = [
   ['resultRemarks', 'Result Remarks'], ['resultsBy', 'Results By'], ['resultsAt', 'Results At'], ['reviewedBy', 'Reviewed By'],
   ['reviewedAt', 'Reviewed At'], ['reportingDate', 'Reporting Date'], ['reviewNote', 'Review Note'], ['rejectReason', 'Reject Reason'],
   ['createdBy', 'Created By'], ['createdAt', 'Created At'], ['updatedBy', 'Updated By'], ['updatedAt', 'Updated At'],
-  ['resultSummary', 'Result Summary']
+  ['resultSummary', 'Result Summary'],
+  // Printed test report: certificate (pre-printed report sheet) number, and whether it was sent to the DLF team
+  ['certificateNo', 'Certificate No'], ['printedBy', 'Printed By'], ['printedAt', 'Printed At'], ['reportRemarks', 'Report Remarks'],
+  ['sentToDlf', 'Sent To DLF'], ['sentOn', 'Sent On'], ['sentBy', 'Sent By']
 ];
 
 // --------------------------------------------------------------------------------------
@@ -109,7 +119,10 @@ var MASTERS = {
       { name: 'Default Unit', type: 'ref', ref: 'units' },
       { name: 'Batch Details', type: 'bool', help: 'Show Batch No / Mfg / Exp date fields when booking.' },
       { name: 'Sort Order', type: 'number' },
-      { name: 'Active', type: 'bool' }
+      { name: 'Active', type: 'bool' },
+      { name: 'Report Standard', type: 'text', help: 'Printed test report: "Specification Followed" and the limit column heading, e.g. IS 10500:2012 or IFSA. Blank = not printed.' },
+      { name: 'Report Layout', type: 'select', options: ['', 'Specification', 'Desirable + Permissible'],
+        help: 'Printed test report columns. Specification (blank = this): one limit column. Desirable + Permissible: two limit columns, as in the Water format.' }
     ]
   },
   categories: {
@@ -144,8 +157,12 @@ var MASTERS = {
       { name: 'Max', type: 'number', help: 'For Max / Range limits.' },
       { name: 'Allowed Values', type: 'text', help: 'For "Allowed Values": passing choices separated by | (e.g. Absent).' },
       { name: 'Mandatory', type: 'bool', help: 'Result must be entered before saving.' },
-      { name: 'Sort Order', type: 'number' },
-      { name: 'Active', type: 'bool' }
+      { name: 'Sort Order', type: 'number', help: 'Order of the rows in results entry and on the printed report.' },
+      { name: 'Active', type: 'bool' },
+      { name: 'Categories', type: 'text', help: 'Only for these categories of the sample type, separated by | (e.g. Drinking Water|RO Water). Blank = every category.' },
+      { name: 'Report Limit', type: 'text', help: 'Printed report: text in the Specification / Desirable Limit column, e.g. <10^6, Absent, 6.5 - 8.5, Not Specified. Blank = the limit above, or "-".' },
+      { name: 'Permissible Limit', type: 'text', help: 'Printed report, "Desirable + Permissible" layout only: e.g. No relaxation, Max 2000.' },
+      { name: 'Test Method', type: 'text', help: 'Printed report: test method for this sample type, e.g. IS 15185:2016. Blank = the method in Parameters.' }
     ]
   },
   packaging: {
@@ -223,6 +240,9 @@ function api(token, action, payloadJson) {
     if (isCustomer_(user) && CUSTOMER_ACTIONS.indexOf(action) < 0) {
       throw new Error('Your role does not allow this.');
     }
+    if (bookingOnly_(user) && BOOKING_ONLY_ACTIONS.indexOf(action) < 0) {
+      throw new Error('Your role does not allow this (Booking users only book samples).');
+    }
     if (def.roles && !hasRole_(user, def.roles)) {
       throw new Error('Your role does not allow this (' + def.roles.join(' / ') + ' only).');
     }
@@ -265,6 +285,10 @@ var ACTIONS = {
   settingsSave: { roles: ['Admin'], fn: actSettingsSave_ },
   importLegacyLocations: { roles: ['Admin'], fn: actImportLegacyLocations_ },
   importLegacyHistory: { roles: ['Admin'], fn: actImportLegacyHistory_ },
+  printQueue: { roles: ['Reporting'], fn: actPrintQueue_ },
+  reportData: { roles: ['Reporting', 'Reviewer', 'Analyst', 'Viewer'], fn: actReportData_ },
+  recordPrint: { roles: ['Reporting'], fn: actRecordPrint_ },
+  markSent: { roles: ['Reporting'], fn: actMarkSent_ },
   archivePreview: { roles: ['Admin'], fn: actArchivePreview_ },
   archiveRun: { roles: ['Admin'], fn: actArchiveRun_ }
 };
@@ -304,6 +328,11 @@ function setup() {
 
   seedMasters_();
   var lines = ['Setup complete.'];
+  var rd = fillReportDefaults_();
+  if (rd.filled || rd.added.length) {
+    lines.push('Report formats: filled ' + rd.filled + ' empty cell(s) in Sample Types / Parameters & Limits' +
+      (rd.added.length ? '; added ' + rd.added.join(', ') : '') + '. Nothing already filled in was changed.');
+  }
 
   var legacyId = setting_('Legacy Spreadsheet ID');
   if (legacyId && !readTable_('M_Locations').rows.length) {
@@ -378,17 +407,32 @@ function notify_(msg) {
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) { /* run from the editor: see the execution log */ }
 }
 
+/** Makes sure the tab's grid reaches lastRow × lastCol (a new tab is only 1,000 rows × 26 columns). */
+function room_(sh, lastRow, lastCol) {
+  var mr = sh.getMaxRows();
+  if (lastRow > mr) sh.insertRowsAfter(mr, lastRow - mr);
+  var mc = sh.getMaxColumns();
+  if (lastCol > mc) sh.insertColumnsAfter(mc, lastCol - mc);
+}
+
+/** Adds any of `cols` missing from the header row (at the end, never moving existing columns). Returns the headers. */
+function addMissingHeaders_(sh, headers, cols) {
+  var missing = cols.filter(function (c) { return c && headers.indexOf(c) < 0; });
+  if (!missing.length) return headers;
+  room_(sh, 1, headers.length + missing.length);
+  sh.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
+  sh.getRange(1, 1, 1, headers.length + missing.length).setFontWeight('bold').setBackground('#e8eef7');
+  return headers.concat(missing);
+}
+
 function ensureSheet_(ss, name) {
   var def = SHEETS[name];
   var sh = ss.getSheetByName(name);
   if (!sh) sh = ss.insertSheet(name);
   var lastCol = sh.getLastColumn();
   var headers = lastCol ? sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); }) : [];
-  var missing = def.cols.filter(function (c) { return headers.indexOf(c) < 0; });
-  if (missing.length) {
-    sh.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
-    headers = headers.concat(missing);
-  }
+  headers = addMissingHeaders_(sh, headers, def.cols);
+  if (REQ_.info) delete REQ_.info[name];
   sh.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#e8eef7');
   sh.setFrozenRows(1);
   if (def.hidden) sh.hideSheet();
@@ -679,12 +723,23 @@ function rowArrays_(name, headers, objs) {
   return { values: values, formats: formats };
 }
 
+/** Header row for a write: columns added in a newer version are created first, so no value is ever dropped. */
+function writeHeaders_(name, sh) {
+  var headers = headers_(sh);
+  var def = defOf_(name);
+  var out = def && def.cols ? addMissingHeaders_(sh, headers, def.cols) : headers;
+  if (out.length !== headers.length && REQ_.info) delete REQ_.info[name];
+  return out;
+}
+
 function appendRows_(name, objs) {
   if (!objs.length) return;
   var sh = sheet_(name);
-  var headers = headers_(sh);
+  var headers = writeHeaders_(name, sh);
+  var start = sh.getLastRow() + 1;
+  room_(sh, start + objs.length - 1, headers.length);
   var a = rowArrays_(name, headers, objs);
-  var range = sh.getRange(sh.getLastRow() + 1, 1, objs.length, headers.length);
+  var range = sh.getRange(start, 1, objs.length, headers.length);
   range.setNumberFormats(a.formats);
   range.setValues(a.values);
   changed_(name);
@@ -694,7 +749,7 @@ function appendRows_(name, objs) {
 function updateRows_(name, objs) {
   if (!objs.length) return;
   var sh = sheet_(name);
-  var headers = headers_(sh);
+  var headers = writeHeaders_(name, sh);
   var sorted = objs.slice().sort(function (a, b) { return a._row - b._row; });
   var i = 0;
   while (i < sorted.length) {
@@ -844,7 +899,11 @@ function findBy_(list, field, value) {
 }
 
 /** Active specs for a sample type, in the shape Lib expects. */
-function specsFor_(typeCode, masters) {
+/**
+ * Active parameters of a sample type. With `category` (a booked sample's category, possibly ''), only the
+ * parameters that apply to that category: a spec with Categories filled applies to those categories only.
+ */
+function specsFor_(typeCode, masters, category) {
   masters = masters || getMasters_();
   return masters.specs
     .filter(function (s) { return s['Sample Type'] === typeCode && active_(s); })
@@ -852,16 +911,23 @@ function specsFor_(typeCode, masters) {
       var p = findBy_(masters.parameters, 'Code', s.Parameter);
       if (!p || !active_(p)) return null;
       return {
-        paramCode: s.Parameter, paramName: p.Name, method: p.Method || '',
+        paramCode: s.Parameter, paramName: p.Name, method: s['Test Method'] || p.Method || '',
         resultType: s['Result Type'] === 'Qualitative' ? 'Qualitative' : 'Numeric',
         options: Lib.splitList(s.Options), unit: s.Unit || '',
         limitType: Lib.LIMIT_TYPES.indexOf(s['Limit Type']) >= 0 ? s['Limit Type'] : '',
         min: num_(s.Min), max: num_(s.Max), allowed: Lib.splitList(s['Allowed Values']),
-        mandatory: yes_(s.Mandatory), sort: num_(s['Sort Order'])
+        mandatory: yes_(s.Mandatory), sort: num_(s['Sort Order']),
+        categories: Lib.splitList(s.Categories), reportLimit: s['Report Limit'] || '', permissible: s['Permissible Limit'] || ''
       };
     })
-    .filter(function (s) { return s; })
+    .filter(function (s) { return s && (category === undefined || specApplies_(s, category)); })
     .map(function (s) { s.limitText = Lib.limitText(s); return s; });
+}
+
+function specApplies_(spec, category) {
+  if (!spec.categories || !spec.categories.length) return true;
+  var c = String(category || '').trim().toLowerCase();
+  return spec.categories.some(function (x) { return x.toLowerCase() === c; });
 }
 
 // ======================================================================================
@@ -905,6 +971,10 @@ function userRow_(username) {
 function parseRoles_(s) {
   return String(s || '').split(/[,|]/).map(function (r) { return r.trim(); })
     .filter(function (r) { return ROLES.indexOf(r) >= 0; });
+}
+
+function bookingOnly_(user) {
+  return user.roles.length > 0 && user.roles.every(function (r) { return r === 'Booking'; });
 }
 
 function hasRole_(user, roles) {
@@ -1106,17 +1176,21 @@ function actDashboard_(p, user) {
     return cached_('cdash:' + version_('DATA_VERSION') + ':' + version_('MASTERS_VERSION') + ':' + today + ':' + user.locations.join(',') + ':' + (props_().SPREADSHEET_ID || ''), 300,
       function () { return customerDashboard_(user, today); });
   }
-  return cached_('dash:' + version_('DATA_VERSION') + ':' + version_('SETTINGS_VERSION') + ':' + today + ':' + (props_().SPREADSHEET_ID || ''), 300, function () { return dashboard_(today); });
+  // Print counts cost three more columns, so only those who print get them.
+  var prints = !!user && hasRole_(user, ['Reporting']);
+  return cached_('dash:' + version_('DATA_VERSION') + ':' + version_('SETTINGS_VERSION') + ':' + today + ':' + (prints ? 'p:' : '') + (props_().SPREADSHEET_ID || ''), 300,
+    function () { return dashboard_(today, prints); });
 }
 
-function dashboard_(today) {
-  var samples = sampleIndex_(['bookingDate', 'typeName', 'dueDate', 'status', 'finalResult', 'reportingDate']);
+function dashboard_(today, prints) {
+  var samples = sampleIndex_(['bookingDate', 'typeName', 'dueDate', 'status', 'finalResult', 'reportingDate'].concat(prints ? ['certificateNo', 'sentToDlf', 'reviewedBy'] : []));
   var month = today.slice(0, 7);
   var out = {
     today: today, bookedToday: 0, reportedToday: 0, pendingResults: 0, awaitingReview: 0, overdue: 0, dueToday: 0,
     monthBooked: 0, monthPass: 0, monthFail: 0, pendingByType: {},
     // finished samples from before this financial year, still in the live tabs (Admin: Settings → Archive)
-    archivable: 0, archiveCutoff: archiveCutoff_()
+    archivable: 0, archiveCutoff: archiveCutoff_(),
+    reportsToPrint: prints ? 0 : null, reportsNotSent: prints ? 0 : null
   };
   samples.forEach(function (s) {
     if (s.bookingDate && s.bookingDate < out.archiveCutoff && (s.status === STATUS.REPORTED || s.status === STATUS.REJECTED)) out.archivable++;
@@ -1127,6 +1201,8 @@ function dashboard_(today) {
       out.pendingByType[s.typeName] = (out.pendingByType[s.typeName] || 0) + 1;
     }
     if (s.status === STATUS.ENTERED) out.awaitingReview++;
+    if (prints && awaitingPrint_(s)) out.reportsToPrint++;
+    if (prints && s.status === STATUS.REPORTED && s.certificateNo && s.sentToDlf !== 'Yes') out.reportsNotSent++;
     var open = s.status === STATUS.BOOKED || s.status === STATUS.ENTERED;
     if (open && s.dueDate && s.dueDate < today) out.overdue++;
     if (open && s.dueDate === today) out.dueToday++;
@@ -1577,7 +1653,11 @@ function actGetSample_(p, user) {
     audit = auditRows.map(function (r) { return got[r]; }).filter(function (a) { return a; })
       .map(function (a) { return { at: a.Timestamp, user: a.User, action: a.Action, details: a.Details }; });
   }
-  return { sample: publicSample_(s), results: publicResults_(resultsForSamples_([s])[s.code]), specs: specsFor_(s.typeCode), audit: audit, archived: !!s.archived };
+  var res = resultsForSamples_([s]);
+  return {
+    sample: publicSample_(s), results: publicResults_(res[s.code]), specs: specsFor_(s.typeCode, null, s.category), audit: audit, archived: !!s.archived,
+    report: s.status === STATUS.REPORTED ? reportOf_(s, res[s.code]) : null
+  };
 }
 
 function actUpdateSample_(p, user) {
@@ -1661,12 +1741,15 @@ function actPendingResults_(p) {
     return true;
   }).sort(function (a, b) { return a._row - b._row; });
   var res = resultsFor_(list.map(function (s) { return s.code; }));
+  var specs = typeCode ? specsFor_(typeCode, m) : [];
   return {
     counts: counts,
-    specs: typeCode ? specsFor_(typeCode, m) : [],
+    specs: specs,
     rows: list.map(function (s) {
       var o = publicSample_(s);
       o.values = valuesFromResults_(res[s.code]);
+      // parameters that are not tested for this sample's category
+      o.notApplicable = specs.filter(function (sp) { return !specApplies_(sp, s.category); }).map(function (sp) { return sp.paramCode; });
       return o;
     })
   };
@@ -1697,7 +1780,8 @@ function actSaveResults_(p, user) {
         failed.push({ code: s.code, errors: ['Sample is ' + s.status + '; results can no longer be changed here.'] });
         return;
       }
-      var specs = specCache[s.typeCode] = specCache[s.typeCode] || specsFor_(s.typeCode, m);
+      var sk = s.typeCode + '|' + s.category;
+      var specs = specCache[sk] = specCache[sk] || specsFor_(s.typeCode, m, s.category);
       var ev = Lib.evaluateSample(specs, item.values);
       if (!ev.ok) { failed.push({ code: s.code, errors: ev.errors }); return; }
       var remarks;
@@ -1850,6 +1934,8 @@ function actReopen_(p, user) {
     s.reportingDate = '';
     s.rejectReason = '';
     s.reviewNote = 'Reopened: ' + reason;
+    if (s.certificateNo) before += ', printed on certificate ' + s.certificateNo + (s.sentToDlf === 'Yes' ? ', sent to DLF on ' + s.sentOn : '');
+    s.certificateNo = s.printedBy = s.printedAt = s.reportRemarks = s.sentToDlf = s.sentOn = s.sentBy = '';
     s.updatedBy = user.username;
     s.updatedAt = now_();
     saveSamples_([s]);
@@ -1961,6 +2047,267 @@ function actTestReport_(p) {
 }
 
 // ======================================================================================
+// Printed test reports (one per sample, in the format of its sample type)
+// ======================================================================================
+/**
+ * Everything the printed report of one reported sample shows. Rows are the results actually entered (so a
+ * parameter added or removed later shows up as tested), ordered as in Parameters & Limits; the report texts
+ * (specification, permissible limit, test method) come from the masters.
+ */
+/** Reports approved in the new tool still waiting to be printed (history imported from the old sheet was printed back then). */
+function awaitingPrint_(s) {
+  return s.status === STATUS.REPORTED && !s.certificateNo && s.reviewedBy !== LEGACY_USER;
+}
+
+function reportOf_(s, resultRows, m) {
+  m = m || getMasters_();
+  var type = findBy_(m.sampleTypes, 'Code', s.typeCode) || {};
+  var loc = findBy_(m.locations, 'Code', s.locationCode) || {};
+  var specOf = {}, paramOf = {};
+  m.specs.forEach(function (x) { if (x['Sample Type'] === s.typeCode) specOf[x.Parameter] = x; });
+  m.parameters.forEach(function (x) { paramOf[x.Code] = x; });
+  var order = function (r) { var sp = specOf[r['Parameter Code']]; var n = sp ? num_(sp['Sort Order']) : null; return n === null ? 1e9 : n; };
+  var rows = (resultRows || []).map(function (r, i) { return { r: r, i: i }; })
+    .sort(function (a, b) { return (order(a.r) - order(b.r)) || (a.i - b.i); })
+    .map(function (x) {
+      var r = x.r, sp = specOf[r['Parameter Code']] || {}, pa = paramOf[r['Parameter Code']] || {};
+      var stored = r.Limit && r.Limit !== 'Not set' && r.Limit !== 'Report only' ? r.Limit : '';
+      return {
+        name: r.Parameter, unit: r.Unit || sp.Unit || '-', result: r.Display,
+        limit: sp['Report Limit'] || stored || '-', permissible: sp['Permissible Limit'] || '-',
+        method: sp['Test Method'] || pa.Method || '-', outcome: r.Result
+      };
+    });
+  return {
+    code: s.code, bookingId: s.bookingId, typeCode: s.typeCode, typeName: s.typeName,
+    layout: type['Report Layout'] === 'Desirable + Permissible' ? 'desirable-permissible' : 'specification',
+    standard: type['Report Standard'] || '',
+    issuedTo: { name: s.locationName, company: s.company, address: loc.Address || '' },
+    attn: s.concernedPerson, issueDate: s.reportingDate, samplingDate: s.bookingDate, bookingDate: s.bookingDate,
+    details: s.details, quantity: [s.quantity, s.unit].filter(String).join(' '), packaging: s.packaging,
+    sampleType: s.category || s.typeName, remarks: s.reportRemarks || s.resultRemarks || '', finalResult: s.finalResult,
+    rows: rows, archived: !!s.archived, legacy: s.reviewedBy === LEGACY_USER,
+    certificateNo: s.certificateNo, printedBy: s.printedBy, printedAt: s.printedAt,
+    sentToDlf: s.sentToDlf === 'Yes', sentOn: s.sentOn, sentBy: s.sentBy
+  };
+}
+
+/** Reported samples by print state: toPrint (no certificate yet), notSent (printed, not sent to DLF), sent, all. */
+function actPrintQueue_(p) {
+  var show = p.show || 'toPrint';
+  var fields = ['bookingDate', 'locationCode', 'locationName', 'typeCode', 'typeName', 'category', 'details', 'status', 'finalResult',
+    'reportingDate', 'certificateNo', 'printedAt', 'sentToDlf', 'sentOn', 'bookingId', 'reviewedBy'];
+  var q = String(p.q || '').trim().toLowerCase();
+  var list = sampleIndex_(fields).filter(function (s) {
+    if (s.status !== STATUS.REPORTED) return false;
+    if (show === 'toPrint' && !awaitingPrint_(s)) return false;
+    if (show === 'notSent' && (!s.certificateNo || s.sentToDlf === 'Yes')) return false;
+    if (show === 'sent' && s.sentToDlf !== 'Yes') return false;
+    if (p.locationCode && s.locationCode !== p.locationCode) return false;
+    if (p.typeCode && s.typeCode !== p.typeCode) return false;
+    if (p.from && s.reportingDate < p.from) return false;
+    if (p.to && s.reportingDate > p.to) return false;
+    if (q && (s.code + ' ' + s.details + ' ' + s.certificateNo + ' ' + s.bookingId + ' ' + s.locationName).toLowerCase().indexOf(q) < 0) return false;
+    return true;
+  }).sort(function (a, b) {
+    if (a.reportingDate !== b.reportingDate) return a.reportingDate < b.reportingDate ? (show === 'toPrint' ? -1 : 1) : (show === 'toPrint' ? 1 : -1);
+    return a._row - b._row;
+  });
+  var limit = 500;
+  return {
+    total: list.length,
+    rows: list.slice(0, limit).map(function (s) {
+      return {
+        code: s.code, bookingId: s.bookingId, bookingDate: s.bookingDate, locationName: s.locationName, typeName: s.typeName, category: s.category,
+        details: s.details, finalResult: s.finalResult, reportingDate: s.reportingDate, certificateNo: s.certificateNo, printedAt: s.printedAt,
+        sentToDlf: s.sentToDlf === 'Yes', sentOn: s.sentOn
+      };
+    })
+  };
+}
+
+function reportSamples_(codes) {
+  codes = (codes || []).map(function (c) { return String(c || '').trim(); }).filter(String);
+  if (!codes.length) throw new Error('Choose at least one sample.');
+  if (codes.length > 50) throw new Error('Print at most 50 reports at a time.');
+  var live = samplesByCodes_(codes);
+  return codes.map(function (c, i) {
+    var s = live[i] || anySampleByCode_(c);
+    if (s.status !== STATUS.REPORTED) throw new Error('Sample ' + c + ' has not been reviewed and approved yet, so it has no report.');
+    return s;
+  });
+}
+
+function actReportData_(p) {
+  var list = reportSamples_(p.codes);
+  var res = resultsForSamples_(list);
+  var m = getMasters_();
+  return { reports: list.map(function (s) { return reportOf_(s, res[s.code], m); }) };
+}
+
+/**
+ * After printing: the certificate (pre-printed report sheet) number of each report. All or nothing.
+ * A number already used for another sample is refused; replacing a sample's own number needs reprint = true.
+ */
+function actRecordPrint_(p, user) {
+  var items = p.items || [];
+  if (!items.length) throw new Error('Nothing to record.');
+  if (items.length > 50) throw new Error('Record at most 50 reports at a time.');
+  var done = [];
+  withLock_(function () {
+    var errors = [], seen = {};
+    var clean = items.map(function (it) {
+      var cert = '', remarks = '';
+      try { cert = cleanText_(it.certificateNo, 40, 'Certificate number'); } catch (e) { errors.push(it.code + ': ' + e.message); }
+      try { remarks = cleanText_(it.remarks, 300, 'Remarks'); } catch (e) { errors.push(it.code + ': ' + e.message); }
+      if (!cert) errors.push(it.code + ': enter the certificate number the report was printed on.');
+      var k = cert.toLowerCase();
+      if (cert && seen[k]) errors.push('Certificate ' + cert + ' is entered for two reports (' + seen[k] + ' and ' + it.code + ').');
+      seen[k] = it.code;
+      return { code: String(it.code || '').trim(), cert: cert, remarks: remarks };
+    });
+    var found = samplesByCodes_(clean.map(function (c) { return c.code; }));
+    var used = {};
+    sampleIndex_(['certificateNo']).forEach(function (x) { if (x.certificateNo) used[String(x.certificateNo).toLowerCase()] = x.code; });
+    sampleIndex_(['certificateNo'], null, null, ARCHIVE_TABS.Samples).forEach(function (x) { if (x.certificateNo) used[String(x.certificateNo).toLowerCase()] = x.code; });
+    clean.forEach(function (c, i) {
+      var s = found[i];
+      if (!s) { errors.push(c.code + ': ' + (archiveRowOf_()[c.code] ? 'archived samples can no longer be changed.' : 'sample not found.')); return; }
+      if (s.status !== STATUS.REPORTED) { errors.push(c.code + ': not reviewed and approved yet.'); return; }
+      var other = c.cert && used[c.cert.toLowerCase()];
+      if (other && other !== s.code) errors.push('Certificate ' + c.cert + ' is already recorded for sample ' + other + '.');
+      if (s.certificateNo && s.certificateNo !== c.cert && !p.reprint) errors.push(c.code + ': already printed on certificate ' + s.certificateNo + '. Use Reprint to record a new one.');
+      c.sample = s;
+    });
+    if (errors.length) throw new Error(errors.join('\n'));
+    var nowStr = now_();
+    clean.forEach(function (c) {
+      var s = c.sample;
+      done.push({ code: s.code, cert: c.cert, was: s.certificateNo && s.certificateNo !== c.cert ? s.certificateNo : '' });
+      s.certificateNo = c.cert;
+      s.reportRemarks = c.remarks;
+      s.printedBy = user.username;
+      s.printedAt = nowStr;
+      s.updatedBy = user.username;
+      s.updatedAt = nowStr;
+    });
+    saveSamples_(clean.map(function (c) { return c.sample; }));
+  });
+  done.forEach(function (d) {
+    audit_(user.username, d.was ? 'Report reprinted' : 'Report printed', d.code, 'Certificate ' + d.cert + (d.was ? ' (was ' + d.was + ')' : ''));
+  });
+  return { recorded: done.length };
+}
+
+/** Marks printed reports as sent (or not sent) to the DLF team. */
+function actMarkSent_(p, user) {
+  var codes = (p.codes || []).map(function (c) { return String(c || '').trim(); }).filter(String);
+  if (!codes.length) throw new Error('Choose at least one report.');
+  if (codes.length > 200) throw new Error('Mark at most 200 reports at a time.');
+  var sent = p.sent !== false;
+  var today = today_();
+  var on = sent ? String(p.date || today) : '';
+  if (sent && (!/^\d{4}-\d{2}-\d{2}$/.test(on) || on > today)) throw new Error('Choose the date it was sent (not in the future).');
+  var changed = [];
+  withLock_(function () {
+    var found = samplesByCodes_(codes), errors = [];
+    found.forEach(function (s, i) {
+      if (!s) { errors.push(codes[i] + ': ' + (archiveRowOf_()[codes[i]] ? 'archived samples can no longer be changed.' : 'sample not found.')); return; }
+      if (s.status !== STATUS.REPORTED || !s.certificateNo) errors.push(s.code + ': print the report and record its certificate number first.');
+      else if (sent && on < s.reportingDate) errors.push(s.code + ': sent date is before the report was approved (' + s.reportingDate + ').');
+    });
+    if (errors.length) throw new Error(errors.join('\n'));
+    var nowStr = now_();
+    found.forEach(function (s) {
+      if ((s.sentToDlf === 'Yes') === sent && (!sent || s.sentOn === on)) return;
+      s.sentToDlf = sent ? 'Yes' : '';
+      s.sentOn = on;
+      s.sentBy = sent ? user.username : '';
+      s.updatedBy = user.username;
+      s.updatedAt = nowStr;
+      changed.push(s);
+    });
+    saveSamples_(changed);
+  });
+  changed.forEach(function (s) {
+    audit_(user.username, sent ? 'Report sent to DLF' : 'Report marked not sent', s.code, sent ? 'Certificate ' + s.certificateNo + ', sent on ' + on : 'Certificate ' + s.certificateNo);
+  });
+  return { changed: changed.length };
+}
+
+// ------------------------------------------------------------------ report details from the Drive formats
+/**
+ * Report details taken from the lab's report formats (Drive → Formats: Food, Water, Ice Cube, Swab, Air Swab).
+ * Setup writes them only into empty cells and adds missing rows; nothing that is filled in is ever changed.
+ */
+var REPORT_DEFAULTS = {
+  types: { FD: ['IFSA', 'Specification'], WT: ['IS 10500:2012', 'Desirable + Permissible'], SW: ['', 'Specification'], AS: ['', 'Specification'] },
+  parameters: [
+    { Code: 'PH', Name: 'pH Value (@ 25°C)', 'Sort Order': 5, Active: 'Yes' },
+    { Code: 'TDS', Name: 'Total Dissolved Solid', 'Sort Order': 6, Active: 'Yes' }
+  ],
+  // [type, parameter, unit, report limit, permissible limit, test method]
+  specs: [
+    ['FD', 'TPC', 'cfu/g', '<10^6', '', 'IS 5402: Part 1: 2021'],
+    ['FD', 'COLI', 'cfu/g', '<10', '', 'IS 5401 Part-1 2012'],
+    ['FD', 'ECOLI', '/g', '<10', '', 'IS 5887 Part-1 1976'],
+    ['FD', 'YM', 'cfu/g', 'Not Specified', '', 'IS 5403:1999'],
+    ['WT', 'COLI', '/100ml', 'Absent', 'No relaxation', 'IS 15185:2016'],
+    ['WT', 'ECOLI', '/100ml', 'Absent', 'No relaxation', 'IS 15185:2016'],
+    ['WT', 'PH', '-', '6.5 - 8.5', 'No relaxation', 'IS 3025 (Part 11):2022'],
+    ['WT', 'TDS', 'mg/l', 'Max 500', 'Max 2000', 'IS 3025 (Part 16):2023'],
+    ['SW', 'COLI', 'cfu/swab', '-', '', 'IS 5401 Part-1 2012'],
+    ['SW', 'ECOLI', '/swab', '-', '', 'IS 5887 Part-1 1976'],
+    ['AS', 'TPC', 'cfu/plate', '-', '', 'IS 5402: Part 1: 2021']
+  ],
+  // Added switched off (Active = No): the Water format lists them, the Ice Cube format does not.
+  newSpecs: { PH: { notCategory: 'Ice Cube', sort: 20 }, TDS: { notCategory: 'Ice Cube', sort: 21 } }
+};
+
+function fillReportDefaults_() {
+  var filled = 0, added = [];
+  var fill = function (row, col, v) { if (v !== '' && (row[col] === '' || row[col] === undefined || row[col] === null)) { row[col] = v; return 1; } return 0; };
+  // sample types
+  var types = readTable_('M_SampleTypes').rows, typeUpd = [];
+  types.forEach(function (t) {
+    var d = REPORT_DEFAULTS.types[t.Code];
+    if (!d) return;
+    var n = fill(t, 'Report Standard', d[0]) + fill(t, 'Report Layout', d[1]);
+    if (n) { filled += n; typeUpd.push(t); }
+  });
+  updateRows_('M_SampleTypes', typeUpd);
+  // parameters
+  var params = readTable_('M_Parameters').rows;
+  var newParams = REPORT_DEFAULTS.parameters.filter(function (p) { return !findBy_(params, 'Code', p.Code); });
+  appendRows_('M_Parameters', newParams);
+  newParams.forEach(function (p) { added.push('parameter ' + p.Name); });
+  // specs
+  var specs = readTable_('M_Specs').rows, specUpd = [], newSpecs = [];
+  var cats = readTable_('M_SampleCategories').rows;
+  REPORT_DEFAULTS.specs.forEach(function (d) {
+    var row = specs.filter(function (x) { return x['Sample Type'] === d[0] && String(x.Parameter).toUpperCase() === d[1]; })[0];
+    var hasType = types.some(function (t) { return t.Code === d[0]; });
+    if (!row) {
+      var extra = REPORT_DEFAULTS.newSpecs[d[1]];
+      if (!extra || !hasType) return;
+      var only = cats.filter(function (c) { return c['Sample Type'] === d[0] && String(c.Category).toLowerCase() !== extra.notCategory.toLowerCase(); })
+        .map(function (c) { return c.Category; });
+      newSpecs.push({
+        'Sample Type': d[0], Parameter: d[1], 'Result Type': 'Numeric', Options: '', Unit: d[2], 'Limit Type': '', Min: '', Max: '', 'Allowed Values': '',
+        Mandatory: 'No', 'Sort Order': extra.sort, Active: 'No', Categories: only.join('|'), 'Report Limit': d[3], 'Permissible Limit': d[4], 'Test Method': d[5]
+      });
+      added.push(d[0] + ' ' + d[1] + ' (switched off)');
+      return;
+    }
+    var n = fill(row, 'Unit', d[2]) + fill(row, 'Report Limit', d[3]) + fill(row, 'Permissible Limit', d[4]) + fill(row, 'Test Method', d[5]);
+    if (n) { filled += n; specUpd.push(row); }
+  });
+  updateRows_('M_Specs', specUpd);
+  appendRows_('M_Specs', newSpecs);
+  return { filled: filled, added: added };
+}
+
+// ======================================================================================
 // Masters, users, settings (Admin)
 // ======================================================================================
 function actMasterList_(p) {
@@ -2044,6 +2391,13 @@ function actMasterSave_(p, user) {
 }
 
 function validateSpec_(c, errors) {
+  var cats = Lib.splitList(c.Categories);
+  if (cats.length) {
+    var known = getMasters_().categories.filter(function (x) { return x['Sample Type'] === c['Sample Type']; })
+      .map(function (x) { return String(x.Category).toLowerCase(); });
+    cats.forEach(function (x) { if (known.indexOf(x.toLowerCase()) < 0) errors.push('Category "' + x + '" does not exist for sample type ' + c['Sample Type'] + ' (Masters → Sample Categories).'); });
+  }
+  if (c['Permissible Limit'] && !c['Report Limit']) errors.push('Fill Report Limit (desirable limit) too when Permissible Limit is filled.');
   var type = c['Result Type'];
   var lt = c['Limit Type'];
   var opts = Lib.splitList(c.Options);
@@ -2184,9 +2538,13 @@ function archiveCutoff_() {
  */
 function archivePlan_(cutoff) {
   var plan = { cutoff: cutoff, samples: [], keepOld: 0, codes: {}, results: [], audit: [] };
-  sampleIndex_(['bookingDate', 'status']).forEach(function (s) {
+  plan.unprinted = 0;
+  sampleIndex_(['bookingDate', 'status', 'certificateNo', 'reviewedBy']).forEach(function (s) {
     if (!s.bookingDate || s.bookingDate >= cutoff) return;
-    if (s.status === STATUS.REPORTED || s.status === STATUS.REJECTED) { plan.samples.push(s._row); plan.codes[s.code] = true; }
+    if (s.status === STATUS.REPORTED || s.status === STATUS.REJECTED) {
+      plan.samples.push(s._row); plan.codes[s.code] = true;
+      if (awaitingPrint_(s)) plan.unprinted++;
+    }
     else plan.keepOld++;
   });
   if (plan.samples.length) {
@@ -2203,7 +2561,7 @@ function actArchivePreview_() {
   var plan = archivePlan_(cutoff);
   return {
     cutoff: cutoff, fy: Lib.fyRange(today_(), num_(setting_('Financial Year Start Month')) || 4).label,
-    samples: plan.samples.length, results: plan.results.length, audit: plan.audit.length, keepOld: plan.keepOld,
+    samples: plan.samples.length, results: plan.results.length, audit: plan.audit.length, keepOld: plan.keepOld, unprinted: plan.unprinted,
     archivedBefore: archivedBefore_(), liveSamples: Math.max(0, info_('Samples').lastRow - 1)
   };
 }
@@ -2243,9 +2601,7 @@ function moveRows_(name, rowNumbers, keyHeaders) {
   var aHeaders = aLastCol ? arch.getRange(1, 1, 1, aLastCol).getValues()[0].map(function (h) { return String(h).trim(); }) : [];
   var missing = info.headers.filter(function (h) { return h && aHeaders.indexOf(h) < 0; });
   if (missing.length) {
-    arch.getRange(1, aHeaders.length + 1, 1, missing.length).setValues([missing]);
-    aHeaders = aHeaders.concat(missing);
-    arch.getRange(1, 1, 1, aHeaders.length).setFontWeight('bold').setBackground('#e8eef7');
+    aHeaders = addMissingHeaders_(arch, aHeaders, missing);
     arch.setFrozenRows(1);
   }
   // Skip rows already in the archive (an interrupted earlier run), so nothing is doubled.
@@ -2263,6 +2619,7 @@ function moveRows_(name, rowNumbers, keyHeaders) {
     var values = toCopy.map(function (row) { return map.map(function (i) { return i < 0 ? '' : rawForWrite_(row[i]); }); });
     var formats = toCopy.map(function () { return aHeaders.map(function (h) { return formatFor_(def.dates && def.dates[h]); }); });
     var start = arch.getLastRow() + 1;
+    room_(arch, start + values.length - 1, aHeaders.length);
     var range = arch.getRange(start, 1, values.length, aHeaders.length);
     range.setNumberFormats(formats);
     range.setValues(values);
@@ -2475,7 +2832,7 @@ function importLegacyHistory_(spreadsheetId, by, maxRows) {
       concernedPerson: String(r[C.person] || '').trim(), mobile: String(r[C.mobile] || '').replace(/\D/g, ''),
       collectedBy: String(r[C.by] || '').trim(), bookingRemarks: ['Imported from old sheet (row ' + rowNo + ')'].concat(extra).join(' · '),
       dueDate: legacyDate_(r[C.tat]) || Lib.addDays(bookingDate, 5), status: status, autoResult: '',
-      finalResult: rejected ? '' : finalResult, resultsBy: parsed.length ? 'old sheet' : '', reviewedBy: finalResult && !rejected ? 'old sheet' : '',
+      finalResult: rejected ? '' : finalResult, resultsBy: parsed.length ? LEGACY_USER : '', reviewedBy: finalResult && !rejected ? LEGACY_USER : '',
       reportingDate: reportingDate, rejectReason: rejected ? 'Rejected in old sheet' : '',
       createdBy: String(r[C.email] || '').trim(), createdAt: nowStr, updatedBy: by || '', updatedAt: nowStr, resultSummary: summary
     }));

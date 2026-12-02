@@ -161,6 +161,30 @@
   .report .provisional { border: 2px solid var(--fail); color: var(--fail); padding: 6px 10px; font-weight: 700; margin: 8px 0; display: inline-block; }
   .report .page-break { page-break-after: always; }
 
+  /* Test report in the lab's format (Times New Roman, A4, space at the top for the letterhead) */
+  .cert { font-family: 'Times New Roman', Times, serif; color: #000; font-size: 11pt; line-height: 1.35; }
+  .cert table { width: 100%; border-collapse: collapse; }
+  .cert table th, .cert table td { position: static; background: none; color: #000; font-family: inherit; text-transform: none; letter-spacing: normal; white-space: normal; }
+  .cert-title { text-align: center; font-weight: 700; font-size: 14pt; margin: 0 0 14pt; }
+  .cert .cert-head td { border: 0; padding: 2pt 4pt 2pt 0; vertical-align: top; font-size: 11pt; }
+  .cert-head tr.gap td { height: 10pt; }
+  .cert-head td .cert-kv td { padding: 0 4pt 2pt 0; }
+  .cert-kv td:first-child { width: 23%; white-space: nowrap; }
+  .cert-sub { text-align: center; font-weight: 700; font-size: 12pt; text-decoration: underline; margin: 18pt 0 8pt; }
+  .cert table.cert-res { width: calc(100% - 2px); margin-left: 1px; }
+  .cert .cert-res th, .cert .cert-res td, .cert .cert-res tbody tr:last-child td { border: 0.75pt solid #000; padding: 4pt 5pt; text-align: center; vertical-align: middle; }
+  .cert-res th { font-size: 11pt; font-weight: 700; }
+  .cert-res td { font-size: 10pt; }
+  .cert-remarks { margin-top: 14pt; font-size: 10pt; }
+  .cert-sign { text-align: right; font-weight: 700; font-size: 10pt; margin-top: 60pt; }
+  .cert-scroll { overflow: auto; background: #e9edf3; padding: 12px; border-radius: 8px; max-height: 75vh; }
+  .cert-sheet { width: 210mm; min-height: 297mm; padding: 35mm 25.4mm 25.4mm 20mm; box-sizing: border-box; background: #fff; margin: 0 auto; box-shadow: 0 1px 4px rgba(0,0,0,.25); position: relative; }
+  .cert-sheet::before { content: 'letterhead area'; position: absolute; top: 14mm; left: 0; right: 0; text-align: center; color: #b8c0cc; font: 12px system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+  .cert-page { page-break-after: always; break-after: page; }
+  .cert-page:last-child { page-break-after: auto; break-after: auto; }
+  td.na { text-align: center; }
+  .modal-box:has(.cert-sheet) { width: min(900px, 100%); }
+
   @media (max-width: 640px) {
     main { padding: 10px; }
     .panel { padding: 12px; }
@@ -172,7 +196,7 @@
     body.print-report #app, body.print-report #toast, body.print-report #modal { display: none !important; }
     body.print-report #print-area { display: block; }
     body:not(.print-report) .no-print, body:not(.print-report) .nav, body:not(.print-report) .topbar { display: none !important; }
-    body { background: #fff; }
+    html, body, body.print-report { background: #fff !important; }
     .panel { box-shadow: none; border: 0; padding: 0; }
     th { position: static; }
   }

@@ -9,14 +9,15 @@ const { seed, measure } = require('../dev/perf');
 
 // [max reads, max cells] per action
 const LIVE = {
-  'init': [12, 1000], 'dashboard': [8, 140000], 'samples: last 30 days': [21, 100000], 'samples: text search, all dates': [27, 255000],
+  // measured as Admin: the dashboard includes the "reports to print" counts (3 more columns; other roles skip them)
+  'init': [12, 1000], 'dashboard': [10, 200000], 'samples: last 30 days': [21, 100000], 'samples: text search, all dates': [27, 255000],
   'sample detail': [22, 50000], 'results entry: Water': [20, 65000], 'review list': [10, 65000], 'summary: daily': [22, 230000],
   'summary: yearly': [22, 360000], 'test report (booking)': [21, 110000], 'save results (1 sample)': [22, 46000],
   'approve (1 sample)': [8, 16000], 'new booking (1 sample)': [20, 16000]
 };
 // After archiving everything before this financial year, most screens read far less.
 const ARCHIVED = {
-  'dashboard': [8, 25000], 'samples: last 30 days': [21, 35000], 'sample detail': [22, 11000], 'results entry: Water': [20, 14000],
+  'dashboard': [10, 36000], 'samples: last 30 days': [21, 35000], 'sample detail': [22, 11000], 'results entry: Water': [20, 14000],
   'review list': [10, 14000], 'summary: daily': [22, 41000], 'test report (booking)': [21, 19000], 'save results (1 sample)': [22, 9000],
   'approve (1 sample)': [8, 3000],
   'summary: yearly': [28, 360000] // spans archived and live months, so it reads both
@@ -29,6 +30,26 @@ function check(r, budgets) {
     assert.ok(r[k].cells <= cells, k + ': ' + r[k].cells + ' cells > ' + cells);
   }
 }
+
+test('a dashboard without print counts (all roles but Reporting/Admin) reads no more than before', () => {
+  const env = seed({ samples: 3000 });
+  const t = env.ok(null, 'login', { username: 'admin', password: 'AdminPass123' }).token;
+  const r = env.ok(t, 'userSave', { username: 'viewer1', fullName: 'V', roles: ['Viewer'], active: true, isNew: true });
+  const v0 = env.ok(null, 'login', { username: 'viewer1', password: r.tempPassword }).token;
+  env.ok(v0, 'changePassword', { current: r.tempPassword, next: 'Viewer1234' });
+  env.cache.clear();
+  const tv = env.ok(null, 'login', { username: 'viewer1', password: 'Viewer1234' }).token;
+  const ta = env.ok(null, 'login', { username: 'admin', password: 'AdminPass123' }).token;
+  env.resetStats();
+  const dv = env.ok(tv, 'dashboard');
+  const viewerCells = env.stats.cells;
+  env.resetStats();
+  const da = env.ok(ta, 'dashboard');
+  assert.equal(dv.reportsToPrint, null);
+  assert.ok(typeof da.reportsToPrint === 'number');
+  assert.ok(viewerCells < env.stats.cells * 0.8, viewerCells + ' vs ' + env.stats.cells);
+  assert.ok(viewerCells <= 3000 * 9 + 200, 'viewer reads about 9 columns: ' + viewerCells);
+});
 
 test('speed budgets at real volume, before and after archiving; archiving changes no figures', () => {
   const env = seed();

@@ -5,7 +5,7 @@ The app covers four areas:
 
 - **Sample booking:** dropdowns throughout, several samples per visit, and a permanent sample code for each sample.
 - **Results entry:** results are checked against the limits in the masters, then reviewed and approved.
-- **Reports:** a register you can search and export, and a printable test report.
+- **Reports:** each approved sample prints as a test report in the lab's own format for its sample type, with its certificate number and whether it was sent to the DLF team recorded. There is also a register you can search and export.
 - **Summaries:** daily, weekly, monthly, financial year, calendar year or a custom range, by location and sample type, with turnaround, failed samples and overdue samples.
 
 Customers (e.g. a club's chef or manager) can have their own login. They see only their locations' completed samples and a Pass/Fail dashboard (section 2).
@@ -49,7 +49,8 @@ Only share the data sheet with administrators. Everyone else uses the web app, w
 
 1. In the Apps Script editor, replace everything in `Code.gs` with the new [`dist/Code.gs`](dist/Code.gs), and everything in `Index` with the new [`dist/Index.html`](dist/Index.html). Click **Save** 💾.
 2. **Deploy → Manage deployments → ✏️ (Edit) → Version: New version → Deploy.** The URL stays the same. Until you do this, people keep getting the old version.
-3. Nothing else is needed: Setup does not have to be run again. New columns (such as *Locations* for customer logins) are added by the app the first time they are needed. People who are signed in stay signed in.
+3. Nothing else is needed for the app to work: new columns (such as *Locations* for customer logins, or *Certificate No* on samples) are added at the right-hand end of a tab the first time they are needed. People who are signed in stay signed in.
+4. **Once, after the update that added printed test reports:** run **DLF Tool → Setup / repair tabs** in the sheet. It copies the report details from the Drive formats (units, specification texts, permissible limits, test methods, "Specification Followed") into **empty** cells of *Sample Types* and *Parameters & Limits*. It also adds pH and TDS for water, switched off. Nothing already filled in is changed (section 4).
 
 A test (`tests/upgrade.test.js`) runs the first version you pasted, creates users and data with it, then switches to the current code on the same sheet. It checks that every row is unchanged, that everyone can still sign in with the same password, and that existing samples can still be finished.
 
@@ -61,14 +62,15 @@ A test (`tests/upgrade.test.js`) runs the first version you pasted, creates user
 
 | Role | Can do |
 |---|---|
-| **Booking** | Create bookings, edit samples still awaiting results, reject samples |
+| **Booking** | Create bookings. A user whose **only** role is Booking sees just the **New Booking** screen: no dashboard, samples or reports. Combined with another role (e.g. Booking + Viewer), they can also edit samples still awaiting results and reject samples |
 | **Analyst** | Enter and correct results (until they are approved), reject samples |
 | **Reviewer** | Approve results (Pass/Fail), send results back with a note, reject samples |
-| **Viewer** | Dashboard, sample register, summaries and test reports |
+| **Reporting** | **Print Reports**: print reviewed and approved samples in their report format, record the certificate number each was printed on, and mark reports as sent to the DLF team. Also sees the dashboard, samples and reports |
+| **Viewer** | Dashboard, sample register, summaries; sees each approved sample's test report on screen |
 | **Admin** | Everything, plus masters, users, settings, archiving, and reopening reported or rejected samples |
 | **Customer** | Only their own locations' **completed** (Reported) samples, and a dashboard of completed / Pass / Fail for this month and this financial year, by location, with recent failed samples |
 
-A user can hold several staff roles. Every staff role can see the dashboard, samples and reports.
+A user can hold several staff roles. Every staff role except Booking-only can see the dashboard, samples and reports. These limits are enforced on the server, not only hidden on screen.
 
 **Customer logins** are separate from staff: a Customer user has no other role. When creating one in **Users**, choose the locations they may see: *All*, or specific ones (at least one). A customer:
 
@@ -90,7 +92,26 @@ If customers should also see result values, that is a small change. Ask for it.
    - "Needs decision" means at least one parameter has no limit, so the reviewer picks Pass or Fail.
    - **Send back** returns the sample to the analyst with a note.
    - If review is not wanted, set *Require Review = No* in Settings. The analyst's save then reports the result directly.
-4. **Reports → Test report:** print the report for a booking ID, or for a location and date. Use the browser's print dialog and choose "Save as PDF" for a PDF.
+4. **Print Reports** (Reporting role): see section 4a. The older **Reports → Test report** still prints an internal summary of a whole booking.
+
+## 4a. Printed test reports (Print Reports)
+
+Once a sample is reviewed and approved, it waits under **Print Reports → To print**, and the Reporting user's dashboard shows how many.
+
+1. Tick the reports to print (up to 50) and press **Preview & print selected**. Each report appears in the format of its sample type, as in the Drive *Formats* folder:
+   - *Water*: Desirable Limit and Permissible Limit columns (IS 10500:2012).
+   - *Food*: one "Specification(IFSA)" column.
+   - *Swab* and *Air Swab*: one "Specification" column.
+   - *Ice Cube* is a water category: its report has only the parameters tested for ice (no pH or TDS).
+2. Check or edit the **Remarks** (filled in from the analyst's remarks), then press **Print**. Each report prints on its own A4 sheet in Times New Roman, with the top 3.5 cm left blank for the letterhead (the same margins as the Drive formats). Load the numbered report sheets first.
+3. The screen then asks for the **certificate number** each report was printed on. Type the first one and press **Fill the rest in order** if the sheets were used in sequence. The same certificate number can't be recorded for two samples. Printing a report again records a reprint on the new number; the old number stays in the sample's history.
+4. Later, under **Printed, not sent**, tick reports and press **Mark sent to DLF** with the date they were sent. **Mark not sent** undoes it.
+
+**Where the rows come from.** The report lists the parameters actually tested for that sample, in the order of *Parameters & Limits*. If parameters are added, removed or switched off later, the reports follow automatically. The report texts come from the masters (section 4): *Unit*, *Report Limit*, *Permissible Limit* and *Test Method* for each parameter, and *Report Standard* and *Report Layout* for each sample type. The result values themselves always come from what was entered.
+
+**On screen.** Opening an approved sample (from Samples or Print Reports) shows the same report, with its certificate number and sent status.
+
+**Reopening** an approved sample (Admin) clears its certificate number and sent status, so the corrected report is printed again. The old numbers stay in the history. Samples imported from the old sheet were issued under the old process, so they are not listed as waiting to be printed. Customers never see reports.
 
 ## 4. Pass/Fail limits (Masters → Parameters & Limits)
 
@@ -112,6 +133,19 @@ How a sample is judged:
 `<10` passes a Max of 10. `>300` fails a Max of 300.
 
 Each result row keeps the limit that applied when it was saved. Changing a limit later does not change past results.
+
+**Report columns** (used only for the printed test report, section 4a):
+
+| Where | Field | Meaning |
+|---|---|---|
+| Sample Types | Report Standard | Shown as "Specification Followed" and in the limit column heading, e.g. `IS 10500:2012`, `IFSA`. Blank = not shown |
+| Sample Types | Report Layout | *Specification* (one limit column) or *Desirable + Permissible* (two, as for water) |
+| Parameters & Limits | Categories | Only for these categories, separated by `\|`, e.g. `Drinking Water\|RO Water`. Blank = every category. Results entry shows "n/a" for the others |
+| Parameters & Limits | Report Limit | Text in the Specification / Desirable Limit column, e.g. `<10^6`, `Absent`, `6.5 - 8.5`. Blank = the Pass/Fail limit, or "-" |
+| Parameters & Limits | Permissible Limit | Second limit column (Desirable + Permissible layout), e.g. `No relaxation` |
+| Parameters & Limits | Test Method | Test method for this sample type. Blank = the parameter's Method |
+
+To start testing pH and TDS in water, open them in *Parameters & Limits*, set **Active = Yes** (and Mandatory if they must always be entered) and their Pass/Fail limits.
 
 **Adding things:**
 
@@ -207,7 +241,7 @@ In a test at your volume (about 12,100 samples over 2023–2026, about 10,000 of
 
 | Tab | Contents |
 |---|---|
-| `Samples` | One row per sample: booking details, status, auto/final result, who/when |
+| `Samples` | One row per sample: booking details, status, auto/final result, who/when, and the printed report's certificate number, remarks and sent-to-DLF date |
 | `Results` | One row per sample × parameter. Adding parameters never adds columns |
 | `M_*` | Masters |
 | `Settings` | Lab name, report text, code template, review on/off, time zone, etc. |
@@ -225,6 +259,8 @@ Statuses are **Booked** (awaiting results), **Results Entered** (awaiting review
 - If a browser blocks the CSV download inside the Apps Script page, use **Print → Save as PDF**, or open the data sheet.
 - Sign-in lasts up to 6 hours of inactivity (Settings → Session Hours). Five wrong passwords lock the account for 15 minutes. An admin can reset any password from **Users**, or from **DLF Tool → Reset a user password** in the sheet.
 - New codes start at 00001. Imported samples keep their old codes, and the two formats can't collide.
+- A new tab in Google Sheets has room for 1,000 rows and 26 columns. The app adds rows and columns before every write that needs them (the Samples tab alone has 45 columns), and the tests run against tabs of that real size.
+- Printing uses the browser's print dialog. Choose your printer, A4, and **Margins: Default** (the app sets the letterhead margins). Turning off "Headers and footers" in the dialog keeps the browser from printing the date and page address on the sheet.
 
 ## 11. Development
 
