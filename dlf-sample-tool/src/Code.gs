@@ -175,7 +175,7 @@ var SETTINGS = [
   { key: 'Max Backdate Days', value: '7', desc: 'How many days in the past a booking date may be.' },
   { key: 'Session Hours', value: '6', desc: 'Sign-in lasts this many hours of inactivity (max 6).' },
   { key: 'Timezone', value: 'Asia/Kolkata', desc: 'Used for dates in codes, due dates and reports.' },
-  { key: 'Legacy Spreadsheet ID', value: '', desc: 'Optional: ID of the old "Booking DLF" sheet, used once to import locations.' }
+  { key: 'Legacy Spreadsheet ID', value: '', desc: 'Optional: ID of the old "Booking DLF" sheet (the long part of its URL), used to import locations and past samples.' }
 ];
 
 // ======================================================================================
