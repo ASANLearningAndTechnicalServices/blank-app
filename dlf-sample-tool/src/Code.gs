@@ -46,7 +46,7 @@ var SHEETS = {
       'Collected By', 'Booking Remarks', 'Due Date', 'Status', 'Auto Result', 'Final Result', 'Override Reason', 'Result Remarks',
       'Results By', 'Results At', 'Reviewed By', 'Reviewed At', 'Reporting Date', 'Review Note', 'Reject Reason',
       'Created By', 'Created At', 'Updated By', 'Updated At', 'Result Summary',
-      'Certificate No', 'Printed By', 'Printed At', 'Report Remarks', 'Sent To DLF', 'Sent On', 'Sent By'],
+      'Certificate No', 'Printed By', 'Printed At', 'Report Remarks', 'Sent To DLF', 'Sent On', 'Sent By', 'Sample Location'],
     dates: {
       'Booking Date': 'date', 'Mfg Date': 'date', 'Exp Date': 'date', 'Due Date': 'date', 'Reporting Date': 'date',
       'Results At': 'datetime', 'Reviewed At': 'datetime', 'Created At': 'datetime', 'Updated At': 'datetime',
@@ -86,7 +86,9 @@ var SAMPLE_FIELDS = [
   ['resultSummary', 'Result Summary'],
   // Printed test report: certificate (pre-printed report sheet) number, and whether it was sent to the DLF team
   ['certificateNo', 'Certificate No'], ['printedBy', 'Printed By'], ['printedAt', 'Printed At'], ['reportRemarks', 'Report Remarks'],
-  ['sentToDlf', 'Sent To DLF'], ['sentOn', 'Sent On'], ['sentBy', 'Sent By']
+  ['sentToDlf', 'Sent To DLF'], ['sentOn', 'Sent On'], ['sentBy', 'Sent By'],
+  // Where within the property the sample was taken, e.g. "Kitchen – tap 2 (near dishwasher)"
+  ['sampleLocation', 'Sample Location']
 ];
 
 // --------------------------------------------------------------------------------------
@@ -285,7 +287,7 @@ var ACTIONS = {
   settingsSave: { roles: ['Admin'], fn: actSettingsSave_ },
   importLegacyLocations: { roles: ['Admin'], fn: actImportLegacyLocations_ },
   importLegacyHistory: { roles: ['Admin'], fn: actImportLegacyHistory_ },
-  printQueue: { roles: ['Reporting'], fn: actPrintQueue_ },
+  printQueue: { roles: ['Reporting', 'Reviewer'], fn: actPrintQueue_ },
   reportData: { roles: ['Reporting', 'Reviewer', 'Analyst', 'Viewer'], fn: actReportData_ },
   recordPrint: { roles: ['Reporting'], fn: actRecordPrint_ },
   markSent: { roles: ['Reporting'], fn: actMarkSent_ },
@@ -983,18 +985,20 @@ function hasRole_(user, roles) {
   return false;
 }
 
+/** Sign in with the username or the email address saved for the user (any email, not only fraclabs.org). */
 function login_(p) {
-  var username = String(p.username || '').trim().toLowerCase();
+  var login = String(p.username || '').trim().toLowerCase();
   var password = String(p.password || '');
-  if (!username || !password) throw new Error('Enter username and password.');
+  if (!login || !password) throw new Error('Enter your username (or email) and password.');
   var cache = CacheService.getScriptCache();
-  var failKey = 'fail:' + username;
+  var row = login.indexOf('@') >= 0 ? userByEmail_(login) : userRow_(login);
+  var username = row ? String(row.Username).trim().toLowerCase() : login;
+  var failKey = 'fail:' + username; // one counter per person, whether they type the username or the email
   var fails = Number(cache.get(failKey) || 0);
   if (fails >= 5) throw new Error('Too many failed attempts. Try again in 15 minutes or ask an Admin to reset your password.');
-  var row = userRow_(username);
   if (!row || !active_(row) || hash_(password, row.Salt) !== row['Password Hash']) {
     cache.put(failKey, String(fails + 1), 900);
-    throw new Error('Invalid username or password.');
+    throw new Error('Invalid username/email or password.');
   }
   cache.remove(failKey);
   var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
@@ -1002,6 +1006,13 @@ function login_(p) {
   row['Last Login'] = now_();
   updateRows_('Users', [row]);
   return { token: token };
+}
+
+function userByEmail_(email) {
+  email = String(email || '').trim().toLowerCase();
+  if (!email) return null;
+  var hits = readTable_('Users').rows.filter(function (r) { return String(r.Email || '').trim().toLowerCase() === email; });
+  return hits.length === 1 ? hits[0] : null; // an email saved on two users signs in neither
 }
 
 function sessionSeconds_() {
@@ -1044,7 +1055,7 @@ function customerSees_(user, locationCode) {
 function customerSample_(s) {
   return {
     code: s.code, bookingId: s.bookingId, bookingDate: s.bookingDate, locationCode: s.locationCode, locationName: s.locationName,
-    company: s.company, typeCode: s.typeCode, typeName: s.typeName, category: s.category, details: s.details, quantity: s.quantity,
+    company: s.company, typeCode: s.typeCode, typeName: s.typeName, category: s.category, details: s.details, sampleLocation: s.sampleLocation, quantity: s.quantity,
     unit: s.unit, packaging: s.packaging, batchNo: s.batchNo, mfgDate: s.mfgDate, expDate: s.expDate, collectedBy: s.collectedBy,
     status: s.status, finalResult: s.finalResult, reportingDate: s.reportingDate, dueDate: s.dueDate
   };
@@ -1474,6 +1485,8 @@ function validateLine_(line, type, m, errors, prefix) {
   if (!cats.length) out.category = '';
   try { out.details = cleanText_(line.details, 200, 'Sample details'); } catch (e) { errors.push(prefix + e.message); }
   if (!out.details) errors.push(prefix + 'sample details are required.');
+  try { out.sampleLocation = cleanText_(line.sampleLocation, 120, 'Sample location'); } catch (e) { errors.push(prefix + e.message); }
+  if (!out.sampleLocation) errors.push(prefix + 'sample location is required (where exactly the sample was taken, e.g. Kitchen – tap 2).');
   var q = num_(line.quantity);
   if (q === null || q <= 0) errors.push(prefix + 'quantity must be a number above 0.');
   out.quantity = q === null ? '' : String(q);
@@ -1570,7 +1583,7 @@ function actCreateBooking_(p, user) {
       codes.push(code);
       rows.push(toRow_({
         code: code, bookingId: bookingId, bookingDate: bookingDate, locationCode: loc.Code, locationName: loc['Location Name'],
-        company: loc.Company || '', typeCode: c.type.Code, typeName: c.type.Name, category: c.category, details: c.details,
+        company: loc.Company || '', typeCode: c.type.Code, typeName: c.type.Name, category: c.category, details: c.details, sampleLocation: c.sampleLocation,
         quantity: c.quantity, unit: c.unit, packaging: c.packaging, batchNo: c.batchNo, mfgDate: c.mfgDate, expDate: c.expDate,
         concernedPerson: concerned, mobile: mobile, collectedBy: collectedBy, bookingRemarks: remarks,
         dueDate: Lib.addDays(bookingDate, num_(c.type['TAT Days']) || 0), status: STATUS.BOOKED,
@@ -1605,7 +1618,8 @@ function actListSamples_(p, user) {
   if (f.result) fields.push('finalResult');
   if (f.bookingId) fields.push('bookingId');
   if (f.overdue) fields.push('dueDate');
-  if (q) ['code', 'details', 'category', 'bookingId', 'locationName', 'collectedBy'].forEach(function (k) { if (fields.indexOf(k) < 0) fields.push(k); });
+  if (f.open) fields.push('status');
+  if (q) ['code', 'details', 'category', 'bookingId', 'locationName', 'collectedBy', 'sampleLocation'].forEach(function (k) { if (fields.indexOf(k) < 0) fields.push(k); });
   var pool = span ? (span.first ? sampleIndex_(fields, span.first, span.last) : []) : sampleIndex_(fields);
   // Archived years are searched when the dates reach back into them, or when asked to.
   var cut = archivedBefore_(), withArchive = !!cut && ((f.from && f.from < cut) || (!f.from && !!f.includeArchive));
@@ -1623,8 +1637,9 @@ function actListSamples_(p, user) {
     if (f.result && s.finalResult !== f.result) return false;
     if (f.bookingId && s.bookingId !== f.bookingId) return false;
     if (f.overdue && !((s.status === STATUS.BOOKED || s.status === STATUS.ENTERED) && s.dueDate && s.dueDate < today)) return false;
+    if (f.open && s.status !== STATUS.BOOKED && s.status !== STATUS.ENTERED) return false;
     if (q) {
-      var hay = (s.code + ' ' + s.details + ' ' + s.category + ' ' + s.bookingId + ' ' + s.locationName + ' ' + s.collectedBy).toLowerCase();
+      var hay = (s.code + ' ' + s.details + ' ' + s.category + ' ' + s.bookingId + ' ' + s.locationName + ' ' + s.collectedBy + ' ' + s.sampleLocation).toLowerCase();
       if (hay.indexOf(q) < 0) return false;
     }
     return true;
@@ -1678,7 +1693,7 @@ function actUpdateSample_(p, user) {
     if (errors.length) throw new Error(errors.join('\n'));
     var changes = [];
     var set = function (k, v) { if (String(s[k]) !== String(v)) { changes.push(k + ': "' + s[k] + '" → "' + v + '"'); s[k] = v; } };
-    ['category', 'details', 'quantity', 'unit', 'packaging', 'batchNo', 'mfgDate', 'expDate'].forEach(function (k) { set(k, c[k]); });
+    ['category', 'details', 'sampleLocation', 'quantity', 'unit', 'packaging', 'batchNo', 'mfgDate', 'expDate'].forEach(function (k) { set(k, c[k]); });
     set('concernedPerson', concerned);
     set('mobile', mobile);
     set('collectedBy', String(p.collectedBy));
@@ -2084,7 +2099,7 @@ function reportOf_(s, resultRows, m) {
     standard: type['Report Standard'] || '',
     issuedTo: { name: s.locationName, company: s.company, address: loc.Address || '' },
     attn: s.concernedPerson, issueDate: s.reportingDate, samplingDate: s.bookingDate, bookingDate: s.bookingDate,
-    details: s.details, quantity: [s.quantity, s.unit].filter(String).join(' '), packaging: s.packaging,
+    details: s.details, sampleLocation: s.sampleLocation || '', quantity: [s.quantity, s.unit].filter(String).join(' '), packaging: s.packaging,
     sampleType: s.category || s.typeName, remarks: s.reportRemarks || s.resultRemarks || '', finalResult: s.finalResult,
     rows: rows, archived: !!s.archived, legacy: s.reviewedBy === LEGACY_USER,
     certificateNo: s.certificateNo, printedBy: s.printedBy, printedAt: s.printedAt,
@@ -2096,7 +2111,7 @@ function reportOf_(s, resultRows, m) {
 function actPrintQueue_(p) {
   var show = p.show || 'toPrint';
   var fields = ['bookingDate', 'locationCode', 'locationName', 'typeCode', 'typeName', 'category', 'details', 'status', 'finalResult',
-    'reportingDate', 'certificateNo', 'printedAt', 'sentToDlf', 'sentOn', 'bookingId', 'reviewedBy'];
+    'reportingDate', 'certificateNo', 'printedAt', 'sentToDlf', 'sentOn', 'bookingId', 'reviewedBy', 'sampleLocation'];
   var q = String(p.q || '').trim().toLowerCase();
   var list = sampleIndex_(fields).filter(function (s) {
     if (s.status !== STATUS.REPORTED) return false;
@@ -2107,7 +2122,7 @@ function actPrintQueue_(p) {
     if (p.typeCode && s.typeCode !== p.typeCode) return false;
     if (p.from && s.reportingDate < p.from) return false;
     if (p.to && s.reportingDate > p.to) return false;
-    if (q && (s.code + ' ' + s.details + ' ' + s.certificateNo + ' ' + s.bookingId + ' ' + s.locationName).toLowerCase().indexOf(q) < 0) return false;
+    if (q && (s.code + ' ' + s.details + ' ' + s.certificateNo + ' ' + s.bookingId + ' ' + s.locationName + ' ' + s.sampleLocation).toLowerCase().indexOf(q) < 0) return false;
     return true;
   }).sort(function (a, b) {
     if (a.reportingDate !== b.reportingDate) return a.reportingDate < b.reportingDate ? (show === 'toPrint' ? -1 : 1) : (show === 'toPrint' ? 1 : -1);
@@ -2119,7 +2134,7 @@ function actPrintQueue_(p) {
     rows: list.slice(0, limit).map(function (s) {
       return {
         code: s.code, bookingId: s.bookingId, bookingDate: s.bookingDate, locationName: s.locationName, typeName: s.typeName, category: s.category,
-        details: s.details, finalResult: s.finalResult, reportingDate: s.reportingDate, certificateNo: s.certificateNo, printedAt: s.printedAt,
+        details: s.details, sampleLocation: s.sampleLocation, finalResult: s.finalResult, reportingDate: s.reportingDate, certificateNo: s.certificateNo, printedAt: s.printedAt,
         sentToDlf: s.sentToDlf === 'Yes', sentOn: s.sentOn
       };
     })
@@ -2458,6 +2473,12 @@ function actUserSave_(p, user) {
   return withLock_(function () {
     ensureSheet_(ss_(), 'Users'); // adds the Locations column to older sheets
     dropTableCache_('Users');
+    if (email) {
+      var taken = readTable_('Users').rows.filter(function (r) {
+        return String(r.Email || '').trim().toLowerCase() === email.toLowerCase() && String(r.Username).trim().toLowerCase() !== username;
+      })[0];
+      if (taken) throw new Error('This email is already saved for user ' + taken.Username + '. Each person needs their own email to sign in with it.');
+    }
     var row = userRow_(username);
     if (p.isNew) {
       if (row) throw new Error('Username already exists.');

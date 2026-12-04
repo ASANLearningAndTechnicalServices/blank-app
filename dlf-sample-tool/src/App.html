@@ -192,7 +192,7 @@
       '<h2>DLF Sample Tool</h2><p class="muted">Sign in to book samples, enter results and view reports.</p>' +
       (message ? '<div class="callout warn">' + esc(message) + '</div>' : '') +
       '<form id="login-form">' +
-      field('Username', '<input type="text" id="lg-user" autocomplete="username" autocapitalize="none" required>') +
+      field('Username or email', '<input type="text" id="lg-user" autocomplete="username" autocapitalize="none" required>') +
       '<div style="height:10px"></div>' +
       field('Password', '<input type="password" id="lg-pass" autocomplete="current-password" required>') +
       '<div class="actions"><button class="btn primary" type="submit" id="lg-btn">Sign in</button></div>' +
@@ -254,8 +254,8 @@
     { id: 'samples', label: 'Samples', roles: null, render: viewSamples, when: function () { return !bookingOnly(); } },
     { id: 'results', label: 'Results Entry', roles: ['Analyst'], render: viewResults },
     { id: 'review', label: 'Review', roles: ['Reviewer'], render: viewReview, when: function () { return S.init.settings.requireReview; } },
-    { id: 'printing', label: 'Print Reports', roles: ['Reporting'], render: viewPrinting },
-    { id: 'reports', label: 'Reports', roles: null, render: viewReports, when: function () { return !isCustomer() && !bookingOnly(); } },
+    { id: 'reports', label: 'Reports', roles: ['Reporting'], render: viewPrinting },
+    { id: 'summary', label: 'Summary', roles: null, render: viewSummary, when: function () { return !isCustomer() && !bookingOnly(); } },
     { id: 'masters', label: 'Masters', roles: ['Admin'], render: viewMasters },
     { id: 'users', label: 'Users', roles: ['Admin'], render: viewUsers },
     { id: 'settings', label: 'Settings', roles: ['Admin'], render: viewSettings }
@@ -336,8 +336,8 @@
         card('Reported today', d.reportedToday, 'pass') +
         '</div>' +
         (d.reportsToPrint !== null && d.reportsToPrint !== undefined && can(['Reporting']) ? '<div class="panel-head"><h3>Test reports</h3></div><div class="cards">' +
-          card('Reports to print', d.reportsToPrint, d.reportsToPrint ? 'warn' : '', { view: 'printing', state: { show: 'toPrint' } }) +
-          card('Printed, not sent to DLF', d.reportsNotSent, d.reportsNotSent ? 'warn' : '', { view: 'printing', state: { show: 'notSent' } }) + '</div>' : '') +
+          card('Reports to print', d.reportsToPrint, d.reportsToPrint ? 'warn' : '', { view: 'reports', state: { show: 'toPrint' } }) +
+          card('Printed, not sent to DLF', d.reportsNotSent, d.reportsNotSent ? 'warn' : '', { view: 'reports', state: { show: 'notSent' } }) + '</div>' : '') +
         '<div class="panel-head"><h3>This month</h3></div><div class="cards">' +
         card('Samples booked', d.monthBooked) + card('Pass', d.monthPass, 'pass') + card('Fail', d.monthFail, d.monthFail ? 'fail' : '') +
         '</div>' +
@@ -392,7 +392,7 @@
   // ===================================================================== new booking
   function newLine(typeCode) {
     var t = typeByCode(typeCode) || L().sampleTypes[0] || {};
-    return { typeCode: t.code || '', category: '', details: '', quantity: t.defaultQuantity || '', unit: t.defaultUnit || '', packaging: t.defaultPackaging || '', batchNo: '', mfgDate: '', expDate: '' };
+    return { typeCode: t.code || '', category: '', details: '', sampleLocation: '', quantity: t.defaultQuantity || '', unit: t.defaultUnit || '', packaging: t.defaultPackaging || '', batchNo: '', mfgDate: '', expDate: '' };
   }
 
   function viewBooking(main, st) {
@@ -472,6 +472,7 @@
         field('Sample type', '<select data-f="typeCode">' + options(typeOptions(), ln.typeCode) + '</select>', { req: true }) +
         (cats.length ? field('Category', '<select data-f="category">' + options(cats, ln.category, 'Choose…') + '</select>', { req: true }) : '') +
         field('Sample details', '<input type="text" data-f="details" maxlength="200" value="' + esc(ln.details) + '" placeholder="e.g. Dal Tadka / Hand swab – name, emp ID">', { req: true, cls: 'wide' }) +
+        field('Sample Location', '<input type="text" data-f="sampleLocation" maxlength="120" value="' + esc(ln.sampleLocation) + '" placeholder="Where exactly, e.g. Aralias kitchen – tap 2">', { req: true, cls: 'wide' }) +
         field('Quantity', '<div style="display:flex;gap:6px"><input type="number" data-f="quantity" min="0" step="any" value="' + esc(ln.quantity) + '" style="flex:1">' +
           '<select data-f="unit" style="width:90px">' + options(L().units, ln.unit, '—') + '</select></div>', { req: true }) +
         field('Packaging', '<select data-f="packaging">' + options(L().packaging, ln.packaging, 'Choose…') + '</select>', { req: true }) +
@@ -489,9 +490,10 @@
           var k = el.getAttribute('data-f');
           st.lines[i][k] = el.value;
           if (k === 'typeCode') {
-            var keep = st.lines[i].details;
+            var keep = st.lines[i].details, where = st.lines[i].sampleLocation;
             st.lines[i] = newLine(el.value);
             st.lines[i].details = keep;
+            st.lines[i].sampleLocation = where;
             renderLines(main, st);
           }
         });
@@ -517,6 +519,7 @@
     if (!h.collectedBy) missing.push('collected by');
     st.lines.forEach(function (ln, i) {
       if (!String(ln.details || '').trim()) missing.push('details of sample ' + (i + 1));
+      if (!String(ln.sampleLocation || '').trim()) missing.push('sample location of sample ' + (i + 1));
       if ((L().categories[ln.typeCode] || []).length && !ln.category) missing.push('category of sample ' + (i + 1));
     });
     if (missing.length) { toast('Please fill: ' + missing.join(', ') + '.', 'error'); return; }
@@ -535,11 +538,11 @@
       '<div class="meta"><div><b>Location:</b> ' + esc(loc.name || '') + ' (' + esc(h.locationCode) + ')</div><div><b>Company:</b> ' + esc(loc.company || '') + '</div>' +
       '<div><b>Booking date:</b> ' + esc(fmtDate(h.bookingDate)) + '</div><div><b>Collected by:</b> ' + esc(h.collectedBy) + '</div>' +
       '<div><b>Concerned person:</b> ' + esc(h.concernedPerson) + '</div><div><b>Mobile:</b> ' + esc(h.mobile) + '</div></div>' +
-      '<table><thead><tr><th>#</th><th>Sample code</th><th>Type</th><th>Details</th><th>Qty</th><th>Packaging</th></tr></thead><tbody>' +
+      '<table><thead><tr><th>#</th><th>Sample code</th><th>Type</th><th>Details</th><th>Sample location</th><th>Qty</th><th>Packaging</th></tr></thead><tbody>' +
       res.codes.map(function (c, i) {
         var ln = st.lines[i], t = typeByCode(ln.typeCode) || {};
         return '<tr><td>' + (i + 1) + '</td><td class="mono">' + esc(c) + '</td><td>' + esc(t.name) + (ln.category ? ' – ' + esc(ln.category) : '') + '</td><td>' +
-          esc(ln.details) + '</td><td>' + esc(ln.quantity + ' ' + ln.unit) + '</td><td>' + esc(ln.packaging) + '</td></tr>';
+          esc(ln.details) + '</td><td>' + esc(ln.sampleLocation) + '</td><td>' + esc(ln.quantity + ' ' + ln.unit) + '</td><td>' + esc(ln.packaging) + '</td></tr>';
       }).join('') + '</tbody></table>' +
       '<div class="sign"><div>Collected by: ____________________</div><div>Received at lab: ____________________</div></div></div>';
   }
@@ -576,7 +579,9 @@
       (isCustomer() ? '' : field('Only overdue', '<label class="check"><input type="checkbox" name="overdue"' + (st.overdue ? ' checked' : '') + '> Past due date, not reported</label>')) +
       (S.init.settings.archivedBefore ? field('Archived years', '<label class="check"><input type="checkbox" name="includeArchive"' + (st.includeArchive ? ' checked' : '') + '> Include samples booked before ' + esc(fmtDate(S.init.settings.archivedBefore)) + '</label>',
         { help: 'Searching is slower with this on. A "Booked from" date before then includes them anyway.' }) : '') +
-      '</form><div class="actions"><button class="btn primary" id="sm-go">Search</button><button class="btn" id="sm-csv">Export CSV</button></div></div>' +
+      '</form><div class="actions"><button class="btn primary" id="sm-go">Search</button>' +
+      (isCustomer() ? '' : '<button class="btn" id="sm-pending" title="Samples not yet reported: awaiting results or review">Show pending samples</button>') +
+      '<button class="btn" id="sm-csv">Export CSV</button></div></div>' +
       '<div id="sm-out"><div class="panel empty">Choose filters and press <b>Search</b>.</div></div>';
     var form = $('#sm-form', main);
     var read = function () {
@@ -588,22 +593,32 @@
       read();
       var out = $('#sm-out', main), before = out.innerHTML, ok = false;
       out.innerHTML = loading;
-      var q = { from: st.from, to: st.to, locationCode: st.locationCode, typeCode: st.typeCode, status: st.status, result: st.result, q: st.q, overdue: st.overdue, includeArchive: st.includeArchive };
+      var q = { from: st.from, to: st.to, locationCode: st.locationCode, typeCode: st.typeCode, status: st.status, result: st.result, q: st.q, overdue: st.overdue, includeArchive: st.includeArchive, open: !!st.open };
+      st.open = false;
       return run(btn, function () {
         return call('register', q).then(function (d) { ok = true; st.data = d; renderSampleTable(out, d); });
       }).then(function () { if (!ok) out.innerHTML = before; });
     };
     $('#sm-go', main).addEventListener('click', function () { search(this); });
+    if ($('#sm-pending', main)) $('#sm-pending', main).addEventListener('click', function () {
+      // every sample still awaiting results or review, whenever it was booked
+      form.elements.from.value = ''; form.elements.to.value = '';
+      if (form.elements.status) form.elements.status.value = '';
+      form.elements.result.value = ''; form.elements.q.value = '';
+      if (form.elements.overdue) form.elements.overdue.checked = false;
+      st.open = true;
+      search(this);
+    });
     form.addEventListener('submit', function (e) { e.preventDefault(); search($('#sm-go', main)); });
     $('#sm-csv', main).addEventListener('click', function () {
       if (!st.data) { toast('Search first, then export.', 'error'); return; }
       var d = st.data;
-      var head = ['Sample Code', 'Booking ID', 'Booking Date', 'Location Code', 'Location', 'Company', 'Sample Type', 'Category', 'Details', 'Quantity', 'Unit',
+      var head = ['Sample Code', 'Booking ID', 'Booking Date', 'Location Code', 'Location', 'Company', 'Sample Type', 'Category', 'Details', 'Sample Location', 'Quantity', 'Unit',
         'Packaging', 'Batch No', 'Mfg Date', 'Exp Date', 'Concerned Person', 'Mobile', 'Collected By', 'Due Date', 'Status', 'Auto Result', 'Final Result',
         'Override Reason', 'Reporting Date', 'Reject Reason'];
       d.params.forEach(function (p) { head.push(p.name); });
       var rows = [head].concat(d.rows.map(function (s) {
-        var r = [s.code, s.bookingId, s.bookingDate, s.locationCode, s.locationName, s.company, s.typeName, s.category, s.details, s.quantity, s.unit,
+        var r = [s.code, s.bookingId, s.bookingDate, s.locationCode, s.locationName, s.company, s.typeName, s.category, s.details, s.sampleLocation, s.quantity, s.unit,
           s.packaging, s.batchNo, s.mfgDate, s.expDate, s.concernedPerson, s.mobile, s.collectedBy, s.dueDate, s.status, s.autoResult, s.finalResult,
           s.overrideReason, s.reportingDate, s.rejectReason];
         d.params.forEach(function (p) { r.push(s.values[p.code] ? s.values[p.code].display : ''); });
@@ -628,7 +643,8 @@
       d.params.map(function (p) { return '<th>' + esc(p.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
       d.rows.map(function (s) {
         return '<tr class="clickable" data-code="' + esc(s.code) + '"><td class="mono nowrap">' + esc(s.code) + (s.archived ? ' <span class="badge">archived</span>' : '') + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) +
-          '</td><td>' + esc(s.locationName) + '</td><td>' + esc(s.typeName) + '</td><td>' + esc(s.category ? s.category + ' – ' : '') + esc(s.details) + '</td><td>' +
+          '</td><td>' + esc(s.locationName) + '</td><td>' + esc(s.typeName) + '</td><td>' + esc(s.category ? s.category + ' – ' : '') + esc(s.details) +
+          (s.sampleLocation ? '<div class="small muted">' + esc(s.sampleLocation) + '</div>' : '') + '</td><td>' +
           statusBadge(s.status) + '</td><td>' + resultBadge(s.finalResult) + '</td><td class="nowrap">' + dueCell(s) + '</td>' +
           d.params.map(function (p) {
             var v = s.values[p.code];
@@ -650,6 +666,7 @@
         kv('Booking', esc(s.bookingId) + ' · ' + esc(fmtDate(s.bookingDate))) +
         kv('Location', esc(s.locationName) + ' (' + esc(s.locationCode) + ')' + (s.company ? '<br><span class="muted small">' + esc(s.company) + '</span>' : '')) +
         kv('Sample', esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + '<br>' + esc(s.details)) +
+        kv('Sample location', esc(s.sampleLocation)) +
         kv('Quantity / packaging', esc(s.quantity + ' ' + s.unit) + ' · ' + esc(s.packaging)) +
         (s.batchNo || s.mfgDate || s.expDate ? kv('Batch / Mfg / Exp', esc([s.batchNo, fmtDate(s.mfgDate), fmtDate(s.expDate)].filter(String).join(' · '))) : '') +
         (d.customer ? '' : kv('Concerned person', esc(s.concernedPerson) + (s.mobile ? ' · ' + esc(s.mobile) : ''))) +
@@ -683,7 +700,6 @@
       if (!d.customer) {
         if (!d.archived && isOpen(s) && can(['Booking', 'Analyst', 'Reviewer'])) acts.push('<button class="btn danger" data-a="reject">Reject sample</button>');
         if (!d.archived && (s.status === 'Reported' || s.status === 'Rejected') && can(['Admin'])) acts.push('<button class="btn" data-a="reopen">Reopen</button>');
-        if (s.status !== 'Rejected') acts.push('<button class="btn" data-a="report">Test report (booking)</button>');
       }
       html += '<div class="actions">' + acts.join('') + '</div>';
       if (d.audit.length) {
@@ -700,7 +716,6 @@
       if ((b = $('[data-a=print]', body))) b.addEventListener('click', function () { printReports([s.code], function () { if (onChange) onChange(); }); });
       if ((b = $('[data-a=sent]', body))) b.addEventListener('click', function () { markSentDialog([s.code], true, function () { closeModal(); toast('Marked as sent to DLF.', 'success'); if (onChange) onChange(); }); });
       if ((b = $('[data-a=unsent]', body))) b.addEventListener('click', function () { markSentDialog([s.code], false, function () { closeModal(); toast('Marked as not sent.', 'success'); if (onChange) onChange(); }); });
-      if ((b = $('[data-a=report]', body))) b.addEventListener('click', function () { closeModal(); go('reports', { tab: 'report', bookingId: s.bookingId, auto: true }); });
     }).catch(function (e) { body.innerHTML = '<div class="error-text">' + esc(e.message) + '</div>'; });
   }
 
@@ -711,6 +726,7 @@
       '<form id="ed-form"><div class="callout small">Location, sample type and date cannot be changed (they are part of the code). To change them, reject this sample and book again.</div><div class="grid">' +
       (cats.length ? field('Category', '<select name="category">' + options(cats, s.category, 'Choose…') + '</select>', { req: true }) : '') +
       field('Sample details', '<input type="text" name="details" maxlength="200" value="' + esc(s.details) + '">', { req: true }) +
+      field('Sample Location', '<input type="text" name="sampleLocation" maxlength="120" value="' + esc(s.sampleLocation) + '">', { req: true }) +
       field('Quantity', '<input type="number" name="quantity" min="0" step="any" value="' + esc(s.quantity) + '">', { req: true }) +
       field('Unit', '<select name="unit">' + options(L().units, s.unit) + '</select>', { req: true }) +
       field('Packaging', '<select name="packaging">' + options(L().packaging, s.packaging) + '</select>', { req: true }) +
@@ -725,7 +741,7 @@
     $('#ed-form', body).addEventListener('submit', function (e) {
       e.preventDefault();
       var f = e.target.elements, p = { code: s.code };
-      ['category', 'details', 'quantity', 'unit', 'packaging', 'batchNo', 'mfgDate', 'expDate', 'concernedPerson', 'mobile', 'collectedBy', 'bookingRemarks']
+      ['category', 'details', 'sampleLocation', 'quantity', 'unit', 'packaging', 'batchNo', 'mfgDate', 'expDate', 'concernedPerson', 'mobile', 'collectedBy', 'bookingRemarks']
         .forEach(function (k) { p[k] = f[k] ? f[k].value : ''; });
       run($('#ed-save', body), function () { return call('updateSample', p).then(function (r) { done(r.changed ? 'Booking updated.' : 'No changes.'); }); });
     });
@@ -789,7 +805,8 @@
       field('Booked from', '<input type="date" id="rs-from" value="' + esc(st.from || '') + '">') +
       field('Booked to', '<input type="date" id="rs-to" value="' + esc(st.to || '') + '">') +
       (S.init.settings.requireReview ? field('Corrections', '<label class="check"><input type="checkbox" id="rs-inc"' + (st.includeEntered ? ' checked' : '') + '> Also show results awaiting review</label>') : '') +
-      '</div></div><div id="rs-out"><div class="panel empty">Pick a sample type above to load the samples waiting for results.</div></div>';
+      '</div><div class="actions"><button class="btn primary" id="rs-pending">Show pending results</button></div></div>' +
+      '<div id="rs-out"><div class="panel empty">Press <b>Show pending results</b>, or pick a sample type above.</div></div>';
     var reload = function () {
       if (!st.typeCode) return Promise.resolve();
       st.locationCode = $('#rs-loc', main).value;
@@ -803,6 +820,21 @@
     };
     st.reload = reload;
     ['#rs-loc', '#rs-from', '#rs-to', '#rs-inc'].forEach(function (id) { var el = $(id, main); if (el) el.addEventListener('change', reload); });
+    $('#rs-pending', main).addEventListener('click', function () {
+      // counts for every type, then open the first type that has samples waiting
+      var btn = this;
+      $('#rs-out', main).innerHTML = loading;
+      run(btn, function () {
+        return call('pendingResults', { locationCode: $('#rs-loc', main).value, from: $('#rs-from', main).value, to: $('#rs-to', main).value }).then(function (d) {
+          renderResultsTabs(main, st, d);
+          var first = L().sampleTypes.filter(function (t) { return d.counts[t.code] && d.counts[t.code].booked; })[0];
+          if (!first) { $('#rs-out', main).innerHTML = '<div class="panel empty">No samples are waiting for results.</div>'; return; }
+          st.typeCode = first.code;
+          $$('#rs-tabs button', main).forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-t') === first.code); });
+          return st.reload();
+        });
+      });
+    });
     st.typeCode = '';
     renderResultsTabs(main, st, null);
     return Promise.resolve();
@@ -835,6 +867,7 @@
       '<div class="table-wrap"><table><thead>' + head + '</thead><tbody>' +
       d.rows.map(function (s) {
         return '<tr data-code="' + esc(s.code) + '"><td style="min-width:220px"><div class="mono">' + esc(s.code) + '</div><div>' + esc(s.category ? s.category + ' – ' : '') + esc(s.details) + '</div>' +
+          (s.sampleLocation ? '<div class="small">' + esc(s.sampleLocation) + '</div>' : '') +
           '<div class="small muted">' + esc(s.locationName) + ' · booked ' + esc(fmtDate(s.bookingDate)) + ' · due ' + dueCell(s) + '</div>' +
           (s.status === 'Results Entered' ? '<div>' + statusBadge(s.status) + '</div>' : '') +
           (s.reviewNote ? '<div class="note">Reviewer: ' + esc(s.reviewNote) + '</div>' : '') + '<div class="row-msg"></div></td>' +
@@ -901,7 +934,8 @@
         ':' + esc(fmtDateNum(r.issueDate)) + '<br>:' + esc(fmtDateNum(r.samplingDate)) + '<br>:' + esc(fmtDateNum(r.bookingDate))) +
       row('<b>Sample Description:</b><br>' + esc(r.details), 'Sample Quantity<br>Sample Packaging', ':' + esc(r.quantity) + '<br>:' + esc(r.packaging)) +
       '<tr><td colspan="3"><table class="cert-kv"><tbody><tr><td>Sample Type</td><td>:' + esc(r.sampleType) + '</td></tr>' +
-        (std ? '<tr><td>Specification Followed</td><td>:' + esc(std) + '</td></tr>' : '') + '</tbody></table></td></tr>' +
+        (std ? '<tr><td>Specification Followed</td><td>:' + esc(std) + '</td></tr>' : '') +
+        '<tr><td>Sample Location</td><td>:' + esc(r.sampleLocation) + '</td></tr></tbody></table></td></tr>' +
       '</tbody></table>' +
       '<div class="cert-sub">TEST RESULTS</div>' +
       '<table class="cert-res"><thead><tr><th>S.No</th><th>Parameter Name</th><th>Unit</th><th>Results</th>' + limitHead + '<th>Test Method</th></tr></thead><tbody>' +
@@ -1015,25 +1049,36 @@
     });
   }
 
-  function viewPrinting(main, st) {
-    var TABS = [['toPrint', 'To print'], ['notSent', 'Printed, not sent'], ['sent', 'Sent to DLF'], ['all', 'All']];
-    main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Print Reports</h2><span class="muted small">Reviewed and approved samples, one report each, in the format of its sample type.</span></div>' +
-      '<div id="pq-tabs" class="tabs"></div><form id="pq-form" class="grid">' +
+  /**
+   * Test reports of approved samples. Reporting: lists by print state, print (one or many), certificate numbers, sent to DLF.
+   * opts.viewOnly (Review screen): search approved reports and open them; no printing.
+   */
+  function viewPrinting(main, st, opts) {
+    opts = opts || {};
+    var view = !!opts.viewOnly;
+    var TABS = [['toPrint', 'Pending printing'], ['notSent', 'Printed, not sent'], ['sent', 'Sent to DLF'], ['all', 'All reports']];
+    if (view) st.show = 'all';
+    main.innerHTML = '<div class="panel"><div class="panel-head"><h2>' + (view ? 'Approved reports' : 'Reports') + '</h2><span class="muted small">' +
+      (view ? 'Search every reviewed and approved sample; click one to see its test report.' : 'Each approved sample has its own test report, in the format of its sample type.') + '</span></div>' +
+      (view ? '' : '<div class="actions" style="margin-top:0"><button class="btn primary" id="pq-pending">Show reports pending printing</button></div><div id="pq-tabs" class="tabs"></div>') +
+      '<form id="pq-form" class="grid">' +
       field('Location', '<select name="locationCode">' + options(allLocOptions(), st.locationCode, 'All') + '</select>') +
       field('Sample type', '<select name="typeCode">' + options(allTypeOptions(), st.typeCode, 'All') + '</select>') +
       field('Approved from', '<input type="date" name="from" value="' + esc(st.from || '') + '">') +
       field('Approved to', '<input type="date" name="to" value="' + esc(st.to || '') + '">') +
-      field('Search', '<input type="text" name="q" value="' + esc(st.q || '') + '" placeholder="Code, details, certificate…">') +
+      field('Search', '<input type="text" name="q" value="' + esc(st.q || '') + '" placeholder="Code, details, sample location, certificate…">') +
       '</form><div class="actions"><button class="btn" id="pq-go">Search</button></div></div>' +
-      '<div id="pq-out"><div class="panel empty">Pick a list above.</div></div>';
+      '<div id="pq-out"><div class="panel empty">' + (view ? 'Choose filters if needed and press <b>Search</b>.' : 'Press <b>Show reports pending printing</b>, or pick a list above.') + '</div></div>';
     var form = $('#pq-form', main);
     var tabs = function () {
+      if (view) return;
       $('#pq-tabs', main).innerHTML = TABS.map(function (t) { return '<button type="button" data-t="' + t[0] + '" class="' + (st.loaded && st.show === t[0] ? 'active' : '') + '">' + t[1] + '</button>'; }).join('');
       $$('#pq-tabs button', main).forEach(function (b) { b.addEventListener('click', function () { st.show = b.getAttribute('data-t'); load(); }); });
     };
     var load = function (btn) {
+      if (!main.isConnected) return Promise.resolve();
       ['locationCode', 'typeCode', 'from', 'to', 'q'].forEach(function (k) { st[k] = form.elements[k].value; });
-      st.show = st.show || 'toPrint';
+      st.show = view ? 'all' : (st.show || 'toPrint');
       st.loaded = true;
       tabs();
       var out = $('#pq-out', main);
@@ -1044,33 +1089,47 @@
     };
     var renderQueue = function (out, d) {
       if (!d.rows.length) {
-        out.innerHTML = '<div class="panel empty">' + (st.show === 'toPrint' ? 'No approved reports are waiting to be printed.' : 'Nothing here.') + '</div>';
+        out.innerHTML = '<div class="panel empty">' + (st.show === 'toPrint' ? 'No approved reports are waiting to be printed.' : 'No reports match.') + '</div>';
         return;
       }
-      out.innerHTML = '<div class="panel"><div class="actions" style="margin-top:0;margin-bottom:10px">' +
+      out.innerHTML = '<div class="panel">' + (view ? '' : '<div class="actions" style="margin-top:0;margin-bottom:10px">' +
         '<button class="btn primary" id="pq-print" disabled>Preview &amp; print selected</button>' +
         (st.show !== 'toPrint' ? '<button class="btn" id="pq-sent" disabled>Mark sent to DLF</button>' : '') +
         (st.show === 'sent' || st.show === 'all' ? '<button class="btn" id="pq-unsent" disabled>Mark not sent</button>' : '') +
-        '<span class="muted small" id="pq-count">Showing ' + d.rows.length + (d.total > d.rows.length ? ' of ' + d.total : '') + '. Tick reports, then choose an action.</span></div>' +
-        '<div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="pq-all" title="Select all"></th><th>Sample code</th><th>Approved</th><th>Location</th><th>Sample</th><th>Result</th><th>Certificate</th><th>Sent to DLF</th></tr></thead><tbody>' +
+        '<span class="muted small" id="pq-count"></span></div>') +
+        '<div class="muted small" style="margin-bottom:8px">Showing ' + d.rows.length + (d.total > d.rows.length ? ' of ' + d.total : '') + '. Click a row to see its report' +
+        (view ? '.' : '; <b>Print</b> prints that one report, or tick several and use <b>Preview &amp; print selected</b>.') + '</div>' +
+        '<div class="table-wrap"><table><thead><tr>' + (view ? '' : '<th><input type="checkbox" id="pq-all" title="Select all"></th>') +
+        '<th>Sample code</th><th>Approved</th><th>Location</th><th>Sample</th><th>Result</th><th>Certificate</th><th>Sent to DLF</th>' + (view ? '' : '<th></th>') + '</tr></thead><tbody>' +
         d.rows.map(function (r) {
-          return '<tr class="clickable" data-code="' + esc(r.code) + '"><td><input type="checkbox" class="pq-sel" value="' + esc(r.code) + '"' + (r.certificateNo ? ' data-printed="1"' : '') + '></td>' +
+          return '<tr class="clickable" data-code="' + esc(r.code) + '">' +
+            (view ? '' : '<td><input type="checkbox" class="pq-sel" value="' + esc(r.code) + '"' + (r.certificateNo ? ' data-printed="1"' : '') + '></td>') +
             '<td class="mono nowrap">' + esc(r.code) + '</td><td class="nowrap">' + esc(fmtDate(r.reportingDate)) + '</td><td>' + esc(r.locationName) + '</td>' +
-            '<td>' + esc(r.typeName) + (r.category ? ' – ' + esc(r.category) : '') + '<div class="small muted">' + esc(r.details) + '</div></td><td>' + resultBadge(r.finalResult) + '</td>' +
-            '<td class="mono">' + esc(r.certificateNo || '') + '</td><td class="nowrap">' + (r.sentToDlf ? esc(fmtDate(r.sentOn)) : (r.certificateNo ? '<span class="muted">No</span>' : '')) + '</td></tr>';
+            '<td>' + esc(r.typeName) + (r.category ? ' – ' + esc(r.category) : '') + '<div class="small muted">' + esc(r.details) + (r.sampleLocation ? ' · ' + esc(r.sampleLocation) : '') + '</div></td>' +
+            '<td>' + resultBadge(r.finalResult) + '</td><td class="mono">' + esc(r.certificateNo || '') + '</td>' +
+            '<td class="nowrap">' + (r.sentToDlf ? esc(fmtDate(r.sentOn)) : (r.certificateNo ? '<span class="muted">No</span>' : '')) + '</td>' +
+            (view ? '' : '<td><button type="button" class="btn small pq-one">' + (r.certificateNo ? 'Reprint' : 'Print') + '</button></td>') + '</tr>';
         }).join('') + '</tbody></table></div></div>';
+      $$('tr[data-code]', out).forEach(function (tr) {
+        tr.addEventListener('click', function (e) {
+          if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+          openSample(tr.getAttribute('data-code'), function () { load(); });
+        });
+      });
+      if (view) return;
       var sel = function () { return $$('.pq-sel', out).filter(function (c) { return c.checked; }); };
       var sync = function () {
         var n = sel().length;
         $('#pq-print', out).disabled = !n;
         if ($('#pq-sent', out)) $('#pq-sent', out).disabled = !n;
         if ($('#pq-unsent', out)) $('#pq-unsent', out).disabled = !n;
-        $('#pq-count', out).textContent = n ? n + ' selected.' : 'Showing ' + d.rows.length + '. Tick reports, then choose an action.';
+        $('#pq-count', out).textContent = n ? n + ' selected.' : 'Tick reports to act on several at once.';
       };
+      sync();
       $$('.pq-sel', out).forEach(function (c) { c.addEventListener('click', function (e) { e.stopPropagation(); sync(); }); });
       $('#pq-all', out).addEventListener('click', function () { var on = this.checked; $$('.pq-sel', out).forEach(function (c) { c.checked = on; }); sync(); });
-      $$('tr[data-code]', out).forEach(function (tr) {
-        tr.addEventListener('click', function (e) { if (e.target.tagName === 'INPUT') return; openSample(tr.getAttribute('data-code'), function () { load(); }); });
+      $$('.pq-one', out).forEach(function (b) {
+        b.addEventListener('click', function (e) { e.stopPropagation(); printReports([b.closest('tr').getAttribute('data-code')], function () { load(); }); });
       });
       var codes = function () { return sel().map(function (c) { return c.value; }); };
       $('#pq-print', out).addEventListener('click', function () {
@@ -1087,6 +1146,7 @@
     };
     $('#pq-go', main).addEventListener('click', function () { load(this); });
     form.addEventListener('submit', function (e) { e.preventDefault(); load($('#pq-go', main)); });
+    if (!view) $('#pq-pending', main).addEventListener('click', function () { st.show = 'toPrint'; load(this); });
     tabs();
     if (st.autoSearch) { st.autoSearch = false; load(); }
   }
@@ -1096,8 +1156,9 @@
     main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Review &amp; approve</h2></div><div class="grid">' +
       field('Sample type', '<select id="rv-type">' + options(typeOptions(), st.typeCode, 'All') + '</select>') +
       field('Location', '<select id="rv-loc">' + options(locOptions(), st.locationCode, 'All') + '</select>') +
-      '</div><div class="actions"><button class="btn primary" id="rv-go">Show samples awaiting review</button></div></div>' +
-      '<div id="rv-out"><div class="panel empty">Choose filters if needed and press <b>Show samples awaiting review</b>.</div></div>';
+      '</div><div class="actions"><button class="btn primary" id="rv-go">Show pending approvals</button></div></div>' +
+      '<div id="rv-out"><div class="panel empty">Press <b>Show pending approvals</b> to see results entered but not yet approved.</div></div>' +
+      '<div id="rv-prev" style="margin-top:16px"></div>';
     var reload = function () {
       st.typeCode = $('#rv-type', main).value;
       st.locationCode = $('#rv-loc', main).value;
@@ -1109,6 +1170,7 @@
     };
     $('#rv-go', main).addEventListener('click', reload);
     st.reload = reload;
+    viewPrinting($('#rv-prev', main), st.prev = st.prev || {}, { viewOnly: true });
     if (st.autoSearch) { st.autoSearch = false; return reload(); }
     return Promise.resolve();
   }
@@ -1124,6 +1186,7 @@
         var decisive = s.autoResult === 'Pass' || s.autoResult === 'Fail';
         return '<tr data-code="' + esc(s.code) + '" data-auto="' + esc(s.autoResult) + '"><td><input type="checkbox" class="sel"></td>' +
           '<td style="min-width:220px"><div class="mono">' + esc(s.code) + '</div><div>' + esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + ': ' + esc(s.details) + '</div>' +
+          (s.sampleLocation ? '<div class="small">' + esc(s.sampleLocation) + '</div>' : '') +
           '<div class="small muted">' + esc(s.locationName) + ' · booked ' + esc(fmtDate(s.bookingDate)) + ' · by ' + esc(s.resultsBy) + '</div>' +
           (s.resultRemarks ? '<div class="small">Remarks: ' + esc(s.resultRemarks) + '</div>' : '') + '<div class="row-msg"></div></td>' +
           '<td>' + s.results.map(function (r) {
@@ -1169,16 +1232,9 @@
   }
 
   // ===================================================================== reports
-  function viewReports(main, st) {
-    st.tab = st.tab || 'summary';
-    main.innerHTML = '<div class="tabs no-print"><button type="button" data-t="summary">Summary</button><button type="button" data-t="report">Test report</button></div><div id="rp-body"></div>';
-    $$('.tabs button', main).forEach(function (b) {
-      if (b.getAttribute('data-t') === st.tab) b.classList.add('active');
-      b.addEventListener('click', function () { st.tab = b.getAttribute('data-t'); viewReports(main, st); });
-    });
-    var body = $('#rp-body', main);
-    if (st.tab === 'summary') return summaryTab(body, st);
-    return testReportTab(body, st);
+  function viewSummary(main, st) {
+    main.innerHTML = '<div id="rp-body"></div>';
+    return summaryTab($('#rp-body', main), st);
   }
 
   function summaryTab(body, st) {
@@ -1282,65 +1338,6 @@
     return html + '</div>';
   }
 
-  function testReportTab(body, st) {
-    body.innerHTML = '<div class="panel no-print"><div class="panel-head"><h2>Test report</h2></div>' +
-      '<p class="muted small">Print one report per booking, or for all samples taken at a location on a date.</p><div class="grid">' +
-      field('Booking ID', '<input type="text" id="tr-bk" value="' + esc(st.bookingId || '') + '" placeholder="BK-261113-001">') +
-      field('or Location', '<select id="tr-loc">' + options(allLocOptions(), st.locationCode, '—') + '</select>') +
-      field('and Booking date', '<input type="date" id="tr-date" value="' + esc(st.date2 || today()) + '">') +
-      '</div><div class="actions"><button class="btn primary" id="tr-go">Preview</button><button class="btn" id="tr-print">Print</button></div></div><div id="tr-out"></div>';
-    var preview = function (btn) {
-      st.bookingId = $('#tr-bk', body).value.trim();
-      st.locationCode = $('#tr-loc', body).value;
-      st.date2 = $('#tr-date', body).value;
-      var p = st.bookingId ? { bookingId: st.bookingId } : { locationCode: st.locationCode, date: st.date2 };
-      return run(btn, function () {
-        return call('testReport', p).then(function (r) { st.reportHtml = reportHtml(r); $('#tr-out', body).innerHTML = '<div class="panel">' + st.reportHtml + '</div>'; });
-      });
-    };
-    $('#tr-go', body).addEventListener('click', function () { preview(this); });
-    $('#tr-print', body).addEventListener('click', function () {
-      if (!st.reportHtml) { toast('Preview the report first.', 'error'); return; }
-      printHtml(st.reportHtml);
-    });
-    if (st.auto) { st.auto = false; preview($('#tr-go', body)); }
-  }
-
-  function reportHtml(r) {
-    var provisional = r.samples.some(function (s) { return s.status !== 'Reported'; });
-    var uniq = function (arr) { return arr.filter(function (v, i, a) { return v && a.indexOf(v) === i; }); };
-    var rows = r.samples.map(function (s) {
-      var res = s.results;
-      var sampleCell = esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + '<br>' + esc(s.details) +
-        (s.batchNo ? '<br><span class="small">Batch ' + esc(s.batchNo) + '</span>' : '');
-      var overall = s.status === 'Reported' ? '<b>' + esc(s.finalResult) + '</b>' : '<i>' + esc(s.status === 'Booked' ? 'Awaiting results' : 'Under review') + '</i>';
-      if (!res.length || s.status === 'Booked') {
-        return '<tr><td class="mono">' + esc(s.code) + '</td><td>' + sampleCell + '</td><td colspan="5"><i>Results awaited</i></td><td>' + overall + '</td></tr>';
-      }
-      return res.map(function (x, i) {
-        var lead = i === 0 ? '<td class="mono" rowspan="' + res.length + '">' + esc(s.code) + '</td><td rowspan="' + res.length + '">' + sampleCell + '</td>' : '';
-        var tail = i === 0 ? '<td rowspan="' + res.length + '">' + overall + '</td>' : '';
-        return '<tr>' + lead + '<td>' + esc(x.paramName) + '</td><td>' + esc(x.display) + '</td><td>' + esc(x.unit) + '</td><td>' + esc(x.limit) + '</td><td>' +
-          esc(x.result === 'Pass' || x.result === 'Fail' ? x.result : '—') + '</td>' + tail + '</tr>';
-      }).join('');
-    }).join('');
-    var methods = Object.keys(r.methods || {}).filter(function (k) { return r.samples.some(function (s) { return s.results.some(function (x) { return x.paramName === k; }); }); });
-    return '<div class="report"><h1>' + esc(r.labName) + '</h1><h2>' + esc(r.title) + '</h2>' +
-      (provisional ? '<div class="provisional">PROVISIONAL — not all results are approved</div>' : '') +
-      '<div class="meta"><div><b>Customer:</b> ' + esc(r.location.company || '—') + '</div><div><b>Location:</b> ' + esc(r.location.name) + ' (' + esc(r.location.code) + ')</div>' +
-      (r.location.address ? '<div><b>Address:</b> ' + esc(r.location.address) + '</div>' : '') +
-      '<div><b>Booking ID:</b> ' + esc(r.bookingIds.join(', ')) + '</div><div><b>Sampling date:</b> ' + esc(r.bookingDates.map(fmtDate).join(', ')) + '</div>' +
-      '<div><b>Collected by:</b> ' + esc(uniq(r.samples.map(function (s) { return s.collectedBy; })).join(', ')) + '</div>' +
-      '<div><b>Report date:</b> ' + esc(uniq(r.samples.map(function (s) { return fmtDate(s.reportingDate); })).join(', ') || '—') + '</div>' +
-      '<div><b>Samples:</b> ' + r.samples.length + '</div></div>' +
-      '<table><thead><tr><th>Sample code</th><th>Sample</th><th>Parameter</th><th>Result</th><th>Unit</th><th>Limit</th><th>Conformity</th><th>Overall</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-      (methods.length ? '<p class="small"><b>Methods:</b> ' + methods.map(function (k) { return esc(k) + ' – ' + esc(r.methods[k]); }).join('; ') + '</p>' : '') +
-      '<p class="small">' + esc(r.footer) + '</p>' +
-      '<div class="sign"><div>Analysed by: ' + esc(uniq(r.samples.map(function (s) { return s.resultsBy; })).join(', ')) + '</div>' +
-      '<div>Approved by: ' + esc(uniq(r.samples.map(function (s) { return s.reviewedBy; })).join(', ')) + '</div></div>' +
-      '<p class="small muted">Generated ' + esc(fmtDate(r.generatedAt)) + '</p></div>';
-  }
-
   // ===================================================================== masters
   function viewMasters(main, st) {
     st.master = st.master || 'locations';
@@ -1439,7 +1436,7 @@
   function viewUsers(main) {
     return call('userList').then(function (d) {
       main.innerHTML = '<div class="panel"><div class="panel-head"><h2>Users</h2><button class="btn primary" id="us-add">+ Add user</button></div>' +
-        '<div class="callout small">Roles — <b>Booking</b>: create bookings (with no other role, they see only New Booking) · <b>Analyst</b>: enter results · <b>Reviewer</b>: approve results · <b>Reporting</b>: print approved test reports, record certificate numbers, mark sent to DLF · <b>Viewer</b>: dashboards and reports only · <b>Admin</b>: everything, including masters, users and settings · ' +
+        '<div class="callout small">Roles — <b>Booking</b> (sample entry &amp; collection staff): only the New Booking tab, unless combined with another role · <b>Analyst</b>: Results Entry · <b>Reviewer</b>: Review &amp; approve, and search approved reports · <b>Reporting</b>: Reports tab — view and print test reports in the formats, record certificate numbers, mark sent to DLF · <b>Viewer</b>: dashboard, samples and summaries only · <b>Admin</b>: everything, including masters, users and settings · ' +
         '<b>Customer</b>: only completed samples of their own locations and a pass/fail dashboard; no result values and no reports.</div>' +
         '<div class="table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Roles</th><th>Active</th><th>Last sign-in</th><th></th></tr></thead><tbody>' +
         d.rows.map(function (u, i) {
@@ -1472,7 +1469,7 @@
     var body = openModal(isNew ? 'Add user' : 'Edit ' + u.username, '<form id="ue-form"><div class="grid">' +
       field('Username', '<input type="text" name="username" value="' + esc(u.username) + '"' + (isNew ? '' : ' disabled') + ' autocapitalize="none">', { req: true, help: 'Lowercase letters, digits, dot, dash or underscore.' }) +
       field('Full name', '<input type="text" name="fullName" value="' + esc(u.fullName) + '">', { req: true }) +
-      field('Email', '<input type="email" name="email" value="' + esc(u.email) + '">') +
+      field('Email', '<input type="email" name="email" value="' + esc(u.email) + '">', { help: 'Optional. The person can sign in with this email (any address, not only fraclabs.org) or with the username.' }) +
       field('Active', '<select name="active">' + options(['Yes', 'No'], u.active ? 'Yes' : 'No') + '</select>') +
       '</div><div class="field" style="margin-top:12px"><label class="req">Roles</label><div style="display:flex;flex-wrap:wrap;gap:14px">' +
       d.roles.map(function (r) { return '<label class="check"><input type="checkbox" name="role" value="' + esc(r) + '"' + (u.roles.indexOf(r) >= 0 ? ' checked' : '') + '> ' + esc(r) + '</label>'; }).join('') +

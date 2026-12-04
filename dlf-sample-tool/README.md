@@ -36,7 +36,9 @@ Use the Google account that should own the data. Everything stays in that accoun
    2. **DLF Tool → Import past samples from old sheet.** Paste the same ID. Repeat until it reports nothing still to import (section 7).
 5. **Deploy.** In the Apps Script editor, choose **Deploy → New deployment**. Click ⚙️ next to *Select type* and choose **Web app**.
    - *Execute as:* **Me**.
-   - *Who has access:* **Anyone within fraclabs.org**. Only signed-in fraclabs.org accounts can open it.
+   - *Who has access:* **Anyone with Google account** if some users (e.g. sample collectors) sign in with their own email addresses outside fraclabs.org; **Anyone within fraclabs.org** if everyone has a fraclabs.org account. Either way, nobody gets in without a username (or email) and password created in **Users**.
+     - A collector whose email is not a Google account can create a free Google account on that same email at accounts.google.com (choose "use my current email address instead"; no Gmail needed).
+     - If your Google Workspace admin settings don't offer "Anyone with Google account", that option has to be allowed in the Admin console first. **Anyone** (no Google sign-in at all) also works; then the tool's own login is the only gate.
    - Click **Deploy** and copy the **Web app URL**. That URL is the tool. Bookmark it, or add it to phones' home screens.
 6. **First sign-in.** Open the URL, sign in as `admin` with the temporary password and choose a new one. Then:
    - **Masters → Staff / Collectors:** add everyone who collects samples. They appear in "Collected by".
@@ -62,11 +64,11 @@ A test (`tests/upgrade.test.js`) runs the first version you pasted, creates user
 
 | Role | Can do |
 |---|---|
-| **Booking** | Create bookings. A user whose **only** role is Booking sees just the **New Booking** screen: no dashboard, samples or reports. Combined with another role (e.g. Booking + Viewer), they can also edit samples still awaiting results and reject samples |
-| **Analyst** | Enter and correct results (until they are approved), reject samples |
-| **Reviewer** | Approve results (Pass/Fail), send results back with a note, reject samples |
-| **Reporting** | **Print Reports**: print reviewed and approved samples in their report format, record the certificate number each was printed on, and mark reports as sent to the DLF team. Also sees the dashboard, samples and reports |
-| **Viewer** | Dashboard, sample register, summaries; sees each approved sample's test report on screen |
+| **Booking** (sample entry & collection staff) | Only the **New Booking** tab: sample pickup and entry. They can sign in with their own email address, which doesn't have to be fraclabs.org (section 1, step 5). Combined with another role (e.g. Booking + Viewer), they can also edit samples still awaiting results and reject samples |
+| **Analyst** | **Results Entry**: enter and correct results (until they are approved), reject samples |
+| **Reviewer** | **Review**: results entered but not yet approved (**Show pending approvals**): approve (Pass/Fail), send back with a note, reject. Also searches and opens every previously approved report (**Approved reports** on the same screen) |
+| **Reporting** | **Reports**: view all approved samples' test reports, see each in its format before printing, print (one or many), record the certificate number each was printed on, and mark reports as sent to the DLF team. Also sees Dashboard, Samples and Summary |
+| **Viewer** | Dashboard, Samples and Summary; sees each approved sample's test report on screen |
 | **Admin** | Everything, plus masters, users, settings, archiving, and reopening reported or rejected samples |
 | **Customer** | Only their own locations' **completed** (Reported) samples, and a dashboard of completed / Pass / Fail for this month and this financial year, by location, with recent failed samples |
 
@@ -82,23 +84,29 @@ If customers should also see result values, that is a small change. Ask for it.
 
 ## 3. Daily workflow
 
-1. **New Booking:** choose the date, location, concerned person and collector, then add samples. Each sample needs a type, a category (if the type has categories), details, quantity and packaging. Food also has batch, Mfg and Exp fields.
+1. **New Booking:** choose the date, location, concerned person and collector, then add samples. Each sample needs a type, a category (if the type has categories), details, a **Sample Location**, quantity and packaging. Food also has batch, Mfg and Exp fields.
+   - **Sample Location** is where exactly within the property the sample was taken, e.g. *Aralias kitchen – tap 2*. It is free text for now, is required for every new sample, and prints on the test report (under Sample Type).
    - **Save** creates the codes and a printable booking slip.
-2. **Results Entry:** pick the sample type tab to get a grid of pending samples with one column per parameter.
+2. **Results Entry:** press **Show pending results** (or pick a sample type tab) to get a grid of pending samples with one column per parameter. The tabs show how many samples wait per type.
    - Counts are entered as qualifier (=, <, >), value and power of ten: `2.9 ×10^3`, `< 10`. Absent/Present results are dropdowns.
    - **Save filled rows** saves every row that has values. Rows with mistakes stay open, with the problem shown under the sample.
-3. **Review:** results show the automatic Pass/Fail. Tick and **Approve selected**.
+3. **Review:** press **Show pending approvals**. Results show the automatic Pass/Fail. Tick and **Approve selected**.
    - Changing an automatic result needs a reason.
    - "Needs decision" means at least one parameter has no limit, so the reviewer picks Pass or Fail.
    - **Send back** returns the sample to the analyst with a note.
    - If review is not wanted, set *Require Review = No* in Settings. The analyst's save then reports the result directly.
-4. **Print Reports** (Reporting role): see section 4a. The older **Reports → Test report** still prints an internal summary of a whole booking.
+4. **Reports** (Reporting role): see section 4a.
+5. **Samples** has **Show pending samples**: every sample not yet reported (awaiting results or review), whenever it was booked.
 
-## 4a. Printed test reports (Print Reports)
+Every screen with a work list has a button for its pending items: **Show pending results** (Results Entry), **Show pending approvals** (Review), **Show reports pending printing** (Reports), **Show pending samples** (Samples). Nothing loads until you press one, so screens open quickly.
 
-Once a sample is reviewed and approved, it waits under **Print Reports → To print**, and the Reporting user's dashboard shows how many.
+## 4a. Printed test reports (Reports tab)
 
-1. Tick the reports to print (up to 50) and press **Preview & print selected**. Each report appears in the format of its sample type, as in the Drive *Formats* folder:
+Once a sample is reviewed and approved, it waits under **Reports → Show reports pending printing**, and the Reporting user's dashboard shows how many.
+
+**To print one report:** press **Print** at the end of its row (or open the sample and press **Print report**). **To print several:** tick them (up to 50) and press **Preview & print selected**. Either way you first see each report in the format of its sample type, as in the Drive *Formats* folder:
+
+1. The formats:
    - *Water*: Desirable Limit and Permissible Limit columns (IS 10500:2012).
    - *Food*: one "Specification(IFSA)" column.
    - *Swab* and *Air Swab*: one "Specification" column.
@@ -109,7 +117,7 @@ Once a sample is reviewed and approved, it waits under **Print Reports → To pr
 
 **Where the rows come from.** The report lists the parameters actually tested for that sample, in the order of *Parameters & Limits*. If parameters are added, removed or switched off later, the reports follow automatically. The report texts come from the masters (section 4): *Unit*, *Report Limit*, *Permissible Limit* and *Test Method* for each parameter, and *Report Standard* and *Report Layout* for each sample type. The result values themselves always come from what was entered.
 
-**On screen.** Opening an approved sample (from Samples or Print Reports) shows the same report, with its certificate number and sent status.
+**On screen.** Opening an approved sample (from Samples, Reports or Review → Approved reports) shows the same report, with its certificate number and sent status. Only Reporting users (and Admins) see the Print buttons.
 
 **Reopening** an approved sample (Admin) clears its certificate number and sent status, so the corrected report is printed again. The old numbers stay in the history. Samples imported from the old sheet were issued under the old process, so they are not listed as waiting to be printed. Customers never see reports.
 
@@ -168,7 +176,7 @@ A booking also gets an ID such as `BK-261113-001`.
 
 The template, number of digits and number reset (Never / Yearly / Monthly / Daily) are in **Settings**. Changes apply to new samples only. Location, sample type and date can't be edited after booking, because they're part of the code. Reject the sample and book it again instead.
 
-## 6. Summaries (Reports → Summary)
+## 6. Summaries (Summary tab)
 
 **Choosing a period:**
 
@@ -228,7 +236,7 @@ Previous years are rarely needed day to day, but every screen would otherwise ke
 
 - Nothing is deleted. Rows are copied to the archive, the copy is checked, and only then removed from the live tab.
 - Summaries for archived periods give the same figures as before. A test compares them before and after archiving.
-- Test reports for old bookings still work, including a booking that is partly archived.
+- Test reports of archived samples still open on screen (view only).
 - **Samples** includes archived years when the *Booked from* date reaches back into them, or when *Include samples booked before…* is ticked.
 - Archived samples open read-only. They can't be edited, rejected or reopened.
 - Old codes are never reused.
@@ -241,7 +249,7 @@ In a test at your volume (about 12,100 samples over 2023–2026, about 10,000 of
 
 | Tab | Contents |
 |---|---|
-| `Samples` | One row per sample: booking details, status, auto/final result, who/when, and the printed report's certificate number, remarks and sent-to-DLF date |
+| `Samples` | One row per sample: booking details, status, auto/final result, who/when, sample location, and the printed report's certificate number, remarks and sent-to-DLF date |
 | `Results` | One row per sample × parameter. Adding parameters never adds columns |
 | `M_*` | Masters |
 | `Settings` | Lab name, report text, code template, review on/off, time zone, etc. |

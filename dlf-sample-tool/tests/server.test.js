@@ -40,9 +40,9 @@ function seedBasics(env) {
   return users;
 }
 
-const lineFood = { typeCode: 'FD', details: 'Dal Tadka', quantity: '150', unit: 'g', packaging: 'Sampling Nasco Bag', batchNo: 'B12', mfgDate: '2026-11-12', expDate: '2026-11-14' };
-const lineWater = { typeCode: 'WT', category: 'Drinking Water', details: 'Kitchen RO', quantity: '250', unit: 'ml', packaging: 'Plastic Container' };
-const lineSwab = { typeCode: 'SW', category: 'Hand Swab', details: 'Hand swab – staff 1', quantity: '1', unit: 'unit', packaging: 'Swab' };
+const lineFood = { typeCode: 'FD', details: 'Dal Tadka', sampleLocation: 'Kitchen – tap 1', quantity: '150', unit: 'g', packaging: 'Sampling Nasco Bag', batchNo: 'B12', mfgDate: '2026-11-12', expDate: '2026-11-14' };
+const lineWater = { typeCode: 'WT', category: 'Drinking Water', details: 'Kitchen RO', sampleLocation: 'Kitchen – tap 1', quantity: '250', unit: 'ml', packaging: 'Plastic Container' };
+const lineSwab = { typeCode: 'SW', category: 'Hand Swab', details: 'Hand swab – staff 1', sampleLocation: 'Kitchen – tap 1', quantity: '1', unit: 'unit', packaging: 'Swab' };
 
 test('setup creates tabs, seeds masters, hides private tabs, is re-runnable', () => {
   const env = fresh();
@@ -233,7 +233,7 @@ test('reject, edit, register, summaries and dashboard', () => {
 
   // edit + reject
   assert.match(env.api(users.booker, 'updateSample', { code: today[0] }).error, /Booking users only book/);
-  env.ok(users.desk, 'updateSample', { code: today[0], category: 'Tap Water', details: 'Tap – bakery', quantity: '200', unit: 'ml', packaging: 'Plastic Container', concernedPerson: 'Chef Y', mobile: '', collectedBy: 'Collector One' });
+  env.ok(users.desk, 'updateSample', { code: today[0], category: 'Tap Water', details: 'Tap – bakery', sampleLocation: 'Bakery – tap 3', quantity: '200', unit: 'ml', packaging: 'Plastic Container', concernedPerson: 'Chef Y', mobile: '', collectedBy: 'Collector One' });
   const after = env.ok(users.viewer, 'getSample', { code: today[0] });
   assert.equal(after.sample.details, 'Tap – bakery');
   assert.ok(after.audit.some((a) => a.action === 'Edited booking' && /quantity/.test(a.details)));
@@ -384,7 +384,7 @@ test('admin adds a new location and sample type → they appear in dropdowns and
 
   // Book, enter a result, judged against the new limit.
   const { codes } = env.ok(users.booker, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'E', concernedPerson: 'Chef Five', mobile: '', collectedBy: 'Collector One',
-    lines: [{ typeCode: 'IC', category: 'Ice Cubes', details: 'Bar ice machine', quantity: '250', unit: 'ml', packaging: 'Plastic Container' }] });
+    lines: [{ typeCode: 'IC', category: 'Ice Cubes', details: 'Bar ice machine', sampleLocation: 'Kitchen – tap 1', quantity: '250', unit: 'ml', packaging: 'Plastic Container' }] });
   assert.match(codes[0], /^DLF\/E\/261113\/IC\/00001$/);
   const pr = env.ok(users.analyst, 'pendingResults', { typeCode: 'IC' });
   assert.equal(pr.rows.length, 1);
@@ -399,7 +399,7 @@ test('admin adds a new location and sample type → they appear in dropdowns and
   assert.ok(!after.lists.sampleTypes.some((t) => t.code === 'IC'));
   assert.ok(after.lists.allLocations.some((l) => l.code === 'E'), 'still available as a filter');
   assert.match(env.api(users.booker, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'E', concernedPerson: 'x', collectedBy: 'Collector One',
-    lines: [{ typeCode: 'WT', category: 'Tap Water', details: 'x', quantity: '1', unit: 'ml', packaging: 'Plastic Container' }] }).error, /location/i);
+    lines: [{ typeCode: 'WT', category: 'Tap Water', details: 'x', sampleLocation: 'Kitchen – tap 1', quantity: '1', unit: 'ml', packaging: 'Plastic Container' }] }).error, /location/i);
   const sum = env.ok(users.viewer, 'summary', { kind: 'daily', date: '2026-11-13' });
   const row = sum.locations.find((l) => l.code === 'E');
   assert.ok(row && row.total === 1, 'inactive location still in the summary');
@@ -630,8 +630,8 @@ test('reports: booking-only lock-down, Reporting role, per-category parameters, 
   assert.match(env.api(env.admin, 'masterSave', { master: 'specs', record: Object.assign(specRow('WT', 'TDS'), { Categories: 'Sea Water' }) }).error, /does not exist/);
 
   // Booking-only user: books, and nothing else — on the server, not just the screen
-  const ice = { typeCode: 'WT', category: 'Ice Cube', details: 'Ice machine', quantity: '250', unit: 'ml', packaging: 'Plastic Container' };
-  const ro = { typeCode: 'WT', category: 'RO Water', details: 'Kitchen RO', quantity: '1', unit: 'L', packaging: 'Plastic Container' };
+  const ice = { typeCode: 'WT', category: 'Ice Cube', details: 'Ice machine', sampleLocation: 'Kitchen – tap 1', quantity: '250', unit: 'ml', packaging: 'Plastic Container' };
+  const ro = { typeCode: 'WT', category: 'RO Water', details: 'Kitchen RO', sampleLocation: 'Kitchen – tap 1', quantity: '1', unit: 'L', packaging: 'Plastic Container' };
   const b = env.ok(users.booker, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'A', concernedPerson: 'Chef X', collectedBy: 'Collector One', lines: [ro, ice] });
   for (const a of ['dashboard', 'register', 'getSample', 'summary', 'testReport', 'printQueue']) {
     assert.match(env.api(users.booker, a, { code: b.codes[0] }).error, /Booking users only book/, a);
@@ -729,4 +729,52 @@ test('reports: booking-only lock-down, Reporting role, per-category parameters, 
   assert.match(env.api(ct, 'reportData', { codes: [b.codes[1]] }).error, /role does not allow/);
   assert.equal(env.ok(ct, 'getSample', { code: b.codes[1] }).report, undefined);
   assert.deepEqual(env.active.formulaWrites, []);
+});
+
+test('sample location, sign-in with email, pending filters, reviewers list approved reports', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  // Sample location: required, stored per sample, editable, searchable, on the report
+  const noLoc = Object.assign({}, lineWater); delete noLoc.sampleLocation;
+  const err = env.api(users.booker, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'A', concernedPerson: 'Chef X', collectedBy: 'Collector One', lines: [lineWater, noLoc] }).error;
+  assert.match(err, /Sample 2: sample location is required/);
+  const b = env.ok(users.booker, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'A', concernedPerson: 'Chef X', collectedBy: 'Collector One',
+    lines: [Object.assign({}, lineWater, { sampleLocation: 'Aralias kitchen – tap 2' }), Object.assign({}, lineWater, { sampleLocation: 'Aralias kitchen – tap 3' })] });
+  assert.equal(env.rows('Samples').find((r) => r['Sample Code'] === b.codes[0])['Sample Location'], 'Aralias kitchen – tap 2');
+  assert.deepEqual(env.ok(users.viewer, 'register', { q: 'tap 3' }).rows.map((r) => r.code), [b.codes[1]]);
+  assert.match(env.api(users.desk, 'updateSample', Object.assign({ code: b.codes[1], concernedPerson: 'Chef X', collectedBy: 'Collector One' }, lineWater, { sampleLocation: '' })).error, /sample location is required/);
+  env.ok(users.desk, 'updateSample', Object.assign({ code: b.codes[1], concernedPerson: 'Chef X', collectedBy: 'Collector One' }, lineWater, { sampleLocation: 'Aralias kitchen – tap 4' }));
+  assert.ok(env.ok(users.viewer, 'getSample', { code: b.codes[1] }).audit.some((a) => /sampleLocation: "Aralias kitchen – tap 3" → "Aralias kitchen – tap 4"/.test(a.details)));
+
+  // Pending filter on Samples: only samples not yet reported
+  env.ok(env.admin, 'settingsSave', { values: { 'Require Review': 'Yes' } });
+  env.ok(users.analyst, 'saveResults', { items: [{ code: b.codes[0], values: { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } } }] });
+  assert.deepEqual(env.ok(users.viewer, 'register', { open: true }).rows.map((r) => r.code).sort(), b.codes.slice().sort());
+  env.ok(users.reviewer, 'approve', { items: [{ code: b.codes[0], finalResult: 'Pass' }] });
+  assert.deepEqual(env.ok(users.viewer, 'register', { open: true }).rows.map((r) => r.code), [b.codes[1]]);
+
+  // Report shows the sample location
+  const rep = env.ok(users.printer, 'reportData', { codes: [b.codes[0]] }).reports[0];
+  assert.equal(rep.sampleLocation, 'Aralias kitchen – tap 2');
+  // Reviewers can search approved reports and open them; they can't print or record certificates
+  const list = env.ok(users.reviewer, 'printQueue', { show: 'all', q: 'tap 2' });
+  assert.deepEqual(list.rows.map((r) => [r.code, r.sampleLocation]), [[b.codes[0], 'Aralias kitchen – tap 2']]);
+  assert.equal(env.ok(users.reviewer, 'getSample', { code: b.codes[0] }).report.sampleLocation, 'Aralias kitchen – tap 2');
+  assert.match(env.api(users.reviewer, 'recordPrint', { items: [{ code: b.codes[0], certificateNo: 'X1' }] }).error, /role does not allow/);
+  assert.match(env.api(users.analyst, 'printQueue', {}).error, /role does not allow/);
+
+  // Sign in with an email address (any domain); emails are unique
+  const r = env.ok(env.admin, 'userSave', { username: 'collector7', fullName: 'Collector Seven', email: 'Collector7@Example.com', roles: ['Booking'], active: true, isNew: true });
+  const t0 = env.ok(null, 'login', { username: 'collector7@example.com', password: r.tempPassword }).token;
+  env.ok(t0, 'changePassword', { current: r.tempPassword, next: 'Collect123' });
+  const t1 = env.ok(null, 'login', { username: ' COLLECTOR7@example.com ', password: 'Collect123' }).token;
+  assert.equal(env.ok(t1, 'init').user.username, 'collector7');
+  env.ok(null, 'login', { username: 'collector7', password: 'Collect123' });
+  assert.match(env.api(t1, 'register', {}).error, /Booking users only book/);
+  assert.match(env.api(env.admin, 'userSave', { username: 'other8', fullName: 'Other', email: 'collector7@example.com', roles: ['Viewer'], active: true, isNew: true }).error, /already saved for user collector7/);
+  assert.match(env.api(null, 'login', { username: 'nobody@example.com', password: 'Collect123' }).error, /Invalid username\/email or password/);
+  // wrong passwords by email and by username count together
+  for (let i = 0; i < 3; i++) env.api(null, 'login', { username: 'collector7@example.com', password: 'wrong-pass1' });
+  for (let i = 0; i < 2; i++) env.api(null, 'login', { username: 'collector7', password: 'wrong-pass1' });
+  assert.match(env.api(null, 'login', { username: 'collector7', password: 'Collect123' }).error, /Too many failed attempts/);
 });

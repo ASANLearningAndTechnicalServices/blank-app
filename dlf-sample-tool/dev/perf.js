@@ -81,7 +81,7 @@ function measure(env) {
     ['save results (1 sample)', () => env.ok(t, 'saveResults', { items: [{ code: booked.find((s) => s['Sample Type Code'] === 'WT')['Sample Code'], values: { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } } }] })],
     ['approve (1 sample)', () => env.ok(t, 'approve', { items: [{ code: entered[0]['Sample Code'], finalResult: 'Pass' }] })],
     ['new booking (1 sample)', () => env.ok(t, 'createBooking', { bookingDate: '2026-12-02', locationCode: 'A', concernedPerson: 'X', collectedBy: 'Collector One',
-      lines: [{ typeCode: 'WT', category: 'Drinking Water', details: 'RO', quantity: '250', unit: 'ml', packaging: 'Plastic Container' }] })]
+      lines: [{ typeCode: 'WT', category: 'Drinking Water', details: 'RO', sampleLocation: 'Kitchen – tap 1', quantity: '250', unit: 'ml', packaging: 'Plastic Container' }] })]
   ];
   for (const [name, fn] of runs) {
     env.cache.clear(); // first visit after a change: nothing cached except sessions

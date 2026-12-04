@@ -63,11 +63,14 @@ async function shot(page, name) {
     await page.click('#bk-save');
     await page.waitForSelector('.toast-item.error');
     assert.match(await toastText(), /category of sample 1/);
+    assert.match(await toastText(), /sample location of sample 1/);
+    await page.fill('.line-card[data-i="0"] [data-f=sampleLocation]', 'Aralias kitchen – tap 2');
     await page.selectOption('.line-card[data-i="0"] [data-f=category]', 'Tap Water');
     assert.equal(await page.inputValue('.line-card[data-i="0"] [data-f=packaging]'), 'Plastic Container', 'type defaults applied');
     await page.click('#bk-add');
     await page.selectOption('.line-card[data-i="1"] [data-f=typeCode]', 'FD');
     await page.fill('.line-card[data-i="1"] [data-f=details]', 'Veg Biryani');
+    await page.fill('.line-card[data-i="1"] [data-f=sampleLocation]', 'Banquet kitchen – hot counter');
     assert.equal(await page.locator('.line-card[data-i="1"] [data-f=batchNo]').count(), 1, 'food shows batch fields');
     await page.fill('.line-card[data-i="1"] [data-f=batchNo]', 'LOT-7');
     await shot(page, '02-booking-form');
@@ -77,18 +80,25 @@ async function shot(page, name) {
     assert.equal(codes.length, 2);
     assert.match(codes[0], /^DLF\/A\/\d{6}\/WT\/\d{5}$/);
     assert.match(codes[1], /^DLF\/A\/\d{6}\/FD\/\d{5}$/);
+    assert.match(await page.textContent('#main .report'), /Aralias kitchen – tap 2/, 'booking slip shows the sample location');
     await shot(page, '03-booking-saved');
     step('booking created: ' + codes.join(', '));
 
     // ---- Results entry for the new water sample
     let mark0 = calls.length;
     await page.click('#nav button[data-view=results]');
-    await page.waitForSelector('#rs-out:has-text("Pick a sample type")');
+    await page.waitForSelector('#rs-out:has-text("Show pending results")');
     await page.waitForTimeout(300);
     assert.deepEqual(callsSince(mark0), [], 'opening Results Entry loads nothing');
+    await page.click('#rs-pending');
+    await page.waitForSelector('#rs-tabs button.active');
+    await page.waitForSelector('#rs-out tr[data-code]');
+    assert.equal(await page.getAttribute('#rs-tabs button.active', 'data-t'), 'FD', 'pending button opens the first type with samples waiting');
+    assert.match(await page.textContent('#rs-tabs'), /Water · \d+/, 'tabs show how many wait per type');
     await page.click('#rs-tabs button[data-t=WT]');
     const row = page.locator(`#rs-out tr[data-code="${codes[0]}"]`);
     await row.waitFor();
+    assert.match(await row.textContent(), /Aralias kitchen – tap 2/);
     await row.locator('select[data-param=COLI]').selectOption('Absent');
     await row.locator('select[data-param=ECOLI]').selectOption('Absent');
     await page.click('#rs-save');
@@ -117,7 +127,7 @@ async function shot(page, name) {
 
     // ---- Review
     await page.click('#nav button[data-view=review]');
-    await page.waitForSelector('#rv-out:has-text("Show samples awaiting review")');
+    await page.waitForSelector('#rv-out:has-text("Show pending approvals")');
     let mark = calls.length;
     await page.waitForTimeout(300);
     assert.ok(!callsSince(mark).includes('pendingReview'), 'review list is not loaded until asked');
@@ -153,16 +163,25 @@ async function shot(page, name) {
     assert.match(await page.textContent('#modal-body'), /Reported/);
     assert.match(await page.textContent('#modal-body'), /LOT-7/);
     await shot(page, '07-sample-detail');
-    await page.click('#modal-body [data-a=report]');
-    await page.waitForSelector('#tr-out .report');
-    assert.match(await page.textContent('#tr-out'), /Veg Biryani/);
-    assert.doesNotMatch(await page.textContent('#tr-out'), /PROVISIONAL/);
+    // the approved sample's test report shows on screen, in its format, with the sample location
+    await page.waitForSelector('#modal-body .cert-sheet');
+    const onScreen = await page.textContent('#modal-body .cert-sheet');
+    assert.match(onScreen, /Specification\(IFSA\)/);
+    assert.match(onScreen, /Sample Location:Banquet kitchen – hot counter/);
+    assert.match(await page.textContent('#modal-body .kv'), /Banquet kitchen – hot counter/);
     await shot(page, '08-test-report');
-    step('register, sample detail and test report');
+    await page.click('#modal .modal-head [data-action=close-modal]');
+    // "Show pending samples": everything not yet reported, whatever the dates
+    await page.click('#sm-pending');
+    await page.waitForSelector('#sm-out tr[data-code]');
+    const pendingStatuses = await page.locator('#sm-out tbody tr td:nth-child(6)').allTextContents();
+    assert.ok(pendingStatuses.length && pendingStatuses.every((t) => /Awaiting|Results Entered|Booked/.test(t)), 'only pending: ' + pendingStatuses.join(','));
+    assert.equal(await page.locator(`#sm-out tr[data-code="${codes[1]}"]`).count(), 0, 'reported sample not listed');
+    step('register, pending samples, sample detail with its test report');
 
     // ---- Summaries
     mark = calls.length;
-    await page.click('.tabs button[data-t=summary]');
+    await page.click('#nav button[data-view=summary]');
     await page.waitForSelector('#su-out:has-text("Show summary")');
     assert.ok(!callsSince(mark).includes('summary'), 'summary is not run until asked');
     await page.click('#su-go');
@@ -230,6 +249,7 @@ async function shot(page, name) {
     await page.selectOption('.line-card[data-i="0"] [data-f=typeCode]', 'IC');
     assert.equal(await page.inputValue('.line-card[data-i="0"] [data-f=packaging]'), 'Plastic Container');
     await page.fill('.line-card[data-i="0"] [data-f=details]', 'Bar ice machine');
+    await page.fill('.line-card[data-i="0"] [data-f=sampleLocation]', 'Bar – ice machine 1');
     await page.fill('.line-card[data-i="0"] [data-f=quantity]', '250');
     await page.selectOption('.line-card[data-i="0"] [data-f=unit]', 'ml');
     await page.click('#bk-save');
@@ -304,11 +324,12 @@ async function shot(page, name) {
     step('settings');
 
     // ---- Booking-only user: New Booking and nothing else
-    const newUser = async (username, roles) => {
+    const newUser = async (username, roles, email) => {
       await page.click('#nav button[data-view=users]');
       await page.click('#us-add');
       await page.fill('#ue-form [name=username]', username);
       await page.fill('#ue-form [name=fullName]', username.toUpperCase());
+      if (email) await page.fill('#ue-form [name=email]', email);
       for (const r of roles) await page.check('#ue-form input[value=' + r + ']');
       await page.click('#ue-save');
       await page.waitForSelector('.temp-pass');
@@ -319,7 +340,7 @@ async function shot(page, name) {
       p.on('console', (m) => { if (m.type() === 'error') errors.push('console(' + username + '): ' + m.text()); });
       p.on('dialog', (d) => d.accept());
       await p.goto(url);
-      await p.fill('#lg-user', username);
+      await p.fill('#lg-user', email || username);
       await p.fill('#lg-pass', temp);
       await p.click('#lg-btn');
       await p.waitForSelector('#pw-form');
@@ -331,18 +352,19 @@ async function shot(page, name) {
       return p;
     };
     {
-      const bk = await newUser('desk1', ['Booking']);
+      const bk = await newUser('desk1', ['Booking'], 'collector.one@gmail.example');
       assert.deepEqual(await bk.locator('#nav button').allTextContents(), ['New Booking'], 'booking-only: one tab');
+      assert.match(await bk.textContent('.topbar'), /DESK1/, 'signed in with an outside email address');
       await bk.waitForSelector('#bk-form');
       await shot(bk, '21-booking-only');
       await bk.close();
     }
-    step('booking-only user sees only New Booking');
+    step('booking-only user signs in with an outside email and sees only New Booking');
 
     // ---- Reporting user: print approved reports in the format, record certificate numbers, mark sent
     {
       const rp = await newUser('report1', ['Reporting']);
-      assert.deepEqual(await rp.locator('#nav button').allTextContents(), ['Dashboard', 'Samples', 'Print Reports', 'Reports']);
+      assert.deepEqual(await rp.locator('#nav button').allTextContents(), ['Dashboard', 'Samples', 'Reports', 'Summary']);
       await rp.waitForSelector('.card:has-text("Reports to print")');
       const toPrint = Number(await rp.locator('.card:has-text("Reports to print") .v').textContent());
       assert.ok(toPrint >= 2, 'approved demo samples wait for printing: ' + toPrint);
@@ -358,7 +380,7 @@ async function shot(page, name) {
       await rp.waitForSelector('#modal-body .cert-sheet');
       assert.equal(await rp.locator('#modal-body .cert-sheet').count(), 2);
       const sheet = await rp.locator('#modal-body .cert-sheet').first().textContent();
-      for (const t of ['TEST REPORT', 'Issued to:', 'Reg. No.', codes[0], 'Kind Attn:', 'Date of Issue', 'Date of Sampling', 'Date of Sample Booking',
+      for (const t of ['TEST REPORT', 'Issued to:', 'Reg. No.', codes[0], 'Kind Attn:', 'Sample Location', 'Kitchen – tap 2', 'Date of Issue', 'Date of Sampling', 'Date of Sample Booking',
         'Sample Description:', 'Sample Quantity', 'Sample Packaging', 'Specification Followed', 'IS 10500:2012', 'TEST RESULTS', 'Desirable Limit', 'Permissible Limit',
         'Test Method', 'Coliform Count', '/100ml', 'IS 15185:2016', 'No relaxation', 'Remarks', 'Authorised Signatory']) assert.ok(sheet.includes(t), 'report shows ' + t);
       await rp.fill('#modal-body .cert-block >> nth=0 >> .pr-rm', 'Complies with IS 10500:2012');
@@ -410,9 +432,41 @@ async function shot(page, name) {
       assert.match(await rp.textContent('#dt-print-state'), /FRAC\/26\/00451.*Sent to DLF/);
       assert.equal(await rp.locator('#modal-body [data-a=print]').textContent(), 'Reprint report');
       await shot(rp, '25-sample-with-report');
+      await rp.click('#modal .modal-head [data-action=close-modal]');
+      // one report on its own: the Print button on its row
+      await rp.click('#pq-pending');
+      await rp.waitForSelector('#pq-out tr[data-code]:has-text("Veg Biryani")');
+      const one = rp.locator('#pq-out tr[data-code]:has-text("Veg Biryani")');
+      const oneCode = await one.getAttribute('data-code');
+      await rp.evaluate(() => { window.__printed = null; });
+      await one.locator('.pq-one').click();
+      await rp.waitForSelector('#modal-body .cert-sheet');
+      assert.equal(await rp.locator('#modal-body .cert-sheet').count(), 1, 'only that report');
+      await shot(rp, '26-single-report-preview');
+      await rp.click('#pr-print');
+      await rp.waitForFunction(() => window.__printed);
+      assert.equal(((await rp.evaluate(() => window.__printed.html)).match(/class="cert-page"/g) || []).length, 1);
+      await rp.fill('.pr-cert', 'FRAC/26/00453');
+      await rp.click('#pr-save');
+      await rp.waitForFunction(() => !document.querySelector('#modal:not(.hidden)'));
+      assert.equal(app.rows('Samples').find((r) => r['Sample Code'] === oneCode)['Certificate No'], 'FRAC/26/00453');
       await rp.close();
     }
-    step('reporting: preview in format, print, certificate numbers, sent to DLF');
+    step('reporting: preview in format, print (several or one), certificate numbers, sent to DLF');
+
+    // ---- Review: approved reports can be searched and opened
+    await page.click('#nav button[data-view=review]');
+    await page.waitForSelector('#rv-prev #pq-form');
+    await page.fill('#rv-prev #pq-form [name=q]', 'Veg Biryani');
+    await page.click('#rv-prev #pq-go');
+    await page.waitForSelector('#rv-prev tr[data-code]');
+    assert.equal(await page.locator('#rv-prev .pq-one, #rv-prev .pq-sel').count(), 0, 'reviewers view, they do not print here');
+    await page.locator('#rv-prev tr[data-code] td').first().click();
+    await page.waitForSelector('#modal-body .cert-sheet');
+    assert.match(await page.textContent('#modal-body #dt-print-state'), /FRAC\/26\/00453/);
+    await shot(page, '27-review-approved-reports');
+    await page.click('#modal .modal-head [data-action=close-modal]');
+    step('review: search approved reports and open one');
 
     // ---- Archiving the previous financial year
     {
@@ -420,7 +474,7 @@ async function shot(page, name) {
       const fy = app.ctx.Lib.fyRange(app.ctx.today_(), 4);
       const lastYear = app.ctx.Lib.addDays(fy.from, -10); // inside the previous financial year
       app.setNow(() => new Date(lastYear + 'T10:00:00+05:30'));
-      const W = (d) => ({ typeCode: 'WT', category: 'Drinking Water', details: d, quantity: '250', unit: 'ml', packaging: 'Plastic Container' });
+      const W = (d) => ({ typeCode: 'WT', category: 'Drinking Water', details: d, sampleLocation: 'Kitchen – tap 1', quantity: '250', unit: 'ml', packaging: 'Plastic Container' });
       const old = app.ok(tok, 'createBooking', { bookingDate: lastYear, locationCode: 'B', concernedPerson: 'Chef Demo', collectedBy: 'Collector One', lines: [W('Old RO'), W('Old cooler')] }).codes;
       app.ok(tok, 'saveResults', { items: [{ code: old[0], values: { COLI: { text: 'Present' }, ECOLI: { text: 'Absent' } } }] });
       app.ok(tok, 'approve', { items: [{ code: old[0] }] });
@@ -464,10 +518,11 @@ async function shot(page, name) {
       await page.click('#sm-out tr[data-code]');
       await page.waitForSelector('#dt-archived');
       for (const a of ['edit', 'reject', 'reopen']) assert.equal(await page.locator('#modal-body [data-a=' + a + ']').count(), 0, a + ' hidden');
-      assert.equal(await page.locator('#modal-body [data-a=report]').count(), 1, 'test report still available');
+      assert.equal(await page.locator('#modal-body .cert-sheet').count(), 1, 'its test report still shows');
+      assert.equal(await page.locator('#modal-body [data-a=print]').count(), 0, 'archived: view only');
       assert.match(await page.textContent('#modal-body'), /Present/);
       await shot(page, '20-archived-sample');
-      await page.click('[data-action=close-modal]');
+      await page.click('#modal .modal-head [data-action=close-modal]');
       // The still-open old sample stayed live and can be worked on
       await page.uncheck('#sm-form [name=includeArchive]');
       await page.fill('#sm-form [name=q]', 'Old cooler');
@@ -476,7 +531,7 @@ async function shot(page, name) {
       await page.click('#sm-out tr[data-code]');
       await page.waitForSelector('#modal-body [data-a=reject]');
       assert.equal(await page.locator('#dt-archived').count(), 0);
-      await page.click('[data-action=close-modal]');
+      await page.click('#modal .modal-head [data-action=close-modal]');
       step('archive: reminder, check, archive, search archived years, read-only detail');
     }
 

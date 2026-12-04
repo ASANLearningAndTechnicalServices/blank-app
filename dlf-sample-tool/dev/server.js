@@ -49,10 +49,10 @@ function createDemo() {
     const today = app.ctx.today_();
     const back = (n) => app.ctx.Lib.addDays(today, -n);
     const book = (date, loc, lines) => app.ok(admin, 'createBooking', { bookingDate: date, locationCode: loc, concernedPerson: 'Chef Demo', mobile: '', collectedBy: 'Collector One', lines }).codes;
-    const W = (d, c) => ({ typeCode: 'WT', category: c || 'Drinking Water', details: d, quantity: '250', unit: 'ml', packaging: 'Plastic Container' });
-    const F = (d) => ({ typeCode: 'FD', details: d, quantity: '150', unit: 'g', packaging: 'Sampling Nasco Bag' });
-    const Sw = (d) => ({ typeCode: 'SW', category: 'Equipment Swab', details: d, quantity: '1', unit: 'unit', packaging: 'Swab' });
-    const A = (d) => ({ typeCode: 'AS', details: d, quantity: '1', unit: 'unit', packaging: 'Swab' });
+    const W = (d, c) => ({ typeCode: 'WT', category: c || 'Drinking Water', details: d, sampleLocation: 'Kitchen – tap 2', quantity: '250', unit: 'ml', packaging: 'Plastic Container' });
+    const F = (d) => ({ typeCode: 'FD', details: d, sampleLocation: 'Main kitchen – hot counter', quantity: '150', unit: 'g', packaging: 'Sampling Nasco Bag' });
+    const Sw = (d) => ({ typeCode: 'SW', category: 'Equipment Swab', details: d, sampleLocation: 'Prep area – chopping station', quantity: '1', unit: 'unit', packaging: 'Swab' });
+    const A = (d) => ({ typeCode: 'AS', details: d, sampleLocation: 'Main kitchen – centre', quantity: '1', unit: 'unit', packaging: 'Swab' });
     const c1 = book(back(6), 'A', [W('Kitchen RO'), W('Tap – dishwash', 'Tap Water'), F('Dal Tadka')]);
     const c2 = book(back(2), 'B', [W('Cooler'), Sw('Chopping board'), A('Main kitchen')]);
     book(today, 'C', [F('Paneer Tikka'), W('Ice machine', 'Ice Cube')]);

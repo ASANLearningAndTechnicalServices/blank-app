@@ -37,7 +37,7 @@ test('bundle: setup → sign-in → booking → results → summary works', () =
   const init = env.ok(t, 'init');
   assert.deepEqual(init.lists.sampleTypes.map((x) => x.code), ['FD', 'WT', 'SW', 'AS']);
   const { codes } = env.ok(t, 'createBooking', { bookingDate: '2026-11-13', locationCode: 'A', concernedPerson: 'X', collectedBy: 'Collector One',
-    lines: [{ typeCode: 'WT', category: 'Drinking Water', details: 'RO', quantity: '250', unit: 'ml', packaging: 'Plastic Container' }] });
+    lines: [{ typeCode: 'WT', category: 'Drinking Water', details: 'RO', sampleLocation: 'Kitchen – tap 1', quantity: '250', unit: 'ml', packaging: 'Plastic Container' }] });
   assert.equal(codes[0], 'DLF/A/261113/WT/00001');
   env.ok(t, 'saveResults', { items: [{ code: codes[0], values: { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } } }] });
   env.ok(t, 'approve', { items: [{ code: codes[0], finalResult: 'Pass', overrideReason: '' }] });
