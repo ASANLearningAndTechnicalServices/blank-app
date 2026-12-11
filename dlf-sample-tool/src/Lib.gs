@@ -454,7 +454,122 @@ var Lib = (function () {
     };
   }
 
+  // ------------------------------------------------------------------ charts / MIS
+  /** Time buckets for a chart over from..to: one per day up to 62 days, else one per calendar month. */
+  function buckets(from, to) {
+    var out = [];
+    if (diffDays(from, to) <= 62) {
+      for (var d = from; d <= to; d = addDays(d, 1)) out.push({ key: d, label: formatDate(d).slice(0, 6), from: d, to: d });
+      return out;
+    }
+    var m = from.slice(0, 7) + '-01';
+    while (m <= to) {
+      var r = periodRange('monthly', m);
+      out.push({ key: m.slice(0, 7), label: MONTHS[+m.slice(5, 7) - 1].slice(0, 3) + ' ' + m.slice(2, 4), from: r.from < from ? from : r.from, to: r.to > to ? to : r.to });
+      m = addDays(r.to, 1);
+    }
+    return out;
+  }
+
+  /** The period of the same length just before from..to (for "vs previous period"). */
+  function previousRange(from, to) {
+    var n = diffDays(from, to);
+    var pTo = addDays(from, -1);
+    return { from: addDays(pTo, -n), to: pTo };
+  }
+
+  var TAT_BUCKETS = [{ label: '0–2 days', min: 0, max: 2 }, { label: '3 days', min: 3, max: 3 }, { label: '4–5 days', min: 4, max: 5 }, { label: '6+ days', min: 6, max: null }];
+
+  /**
+   * MIS figures for completed (reported) samples booked in opts.from..opts.to.
+   * samples: [{code, bookingDate, locationCode, locationName, typeCode, typeName, status, finalResult, reportingDate, dueDate, sampleLocation}]
+   * opts: { from, to, locations: [{code, name}], types: [{code, name}], failParams: {code: [{code, name}]} }
+   */
+  function mis(samples, opts) {
+    var from = opts.from, to = opts.to, prev = previousRange(from, to);
+    var done = function (s) { return s.status === 'Reported' && (s.finalResult === 'Pass' || s.finalResult === 'Fail'); };
+    var inRange = samples.filter(function (s) { return done(s) && s.bookingDate >= from && s.bookingDate <= to; });
+    var prevTested = samples.filter(function (s) { return done(s) && s.bookingDate >= prev.from && s.bookingDate <= prev.to; }).length;
+    var add = function (o, s) { o.tested++; if (s.finalResult === 'Pass') o.pass++; else o.fail++; };
+    var blank = function () { return { tested: 0, pass: 0, fail: 0 }; };
+    var rate = function (o) { return o.tested ? Math.round(o.pass / o.tested * 1000) / 10 : null; };
+    var totals = blank();
+    var bks = buckets(from, to).map(function (b) { b.pass = 0; b.fail = 0; return b; });
+    var bkIndex = {};
+    bks.forEach(function (b, i) { bkIndex[b.key] = i; });
+    var byType = {}, byLoc = {}, cells = {}, params = {}, repeats = {}, failed = [];
+    (opts.types || []).forEach(function (t) { byType[t.code] = Object.assign(blank(), { code: t.code, name: t.name }); });
+    (opts.locations || []).forEach(function (l) { byLoc[l.code] = Object.assign(blank(), { code: l.code, name: l.name }); });
+    inRange.forEach(function (s) {
+      add(totals, s);
+      var bi = bks.length && bks[0].from === bks[0].to ? bkIndex[s.bookingDate] : bkIndex[s.bookingDate.slice(0, 7)];
+      if (bi !== undefined) { if (s.finalResult === 'Pass') bks[bi].pass++; else bks[bi].fail++; }
+      var t = byType[s.typeCode] = byType[s.typeCode] || Object.assign(blank(), { code: s.typeCode, name: s.typeName });
+      add(t, s);
+      var l = byLoc[s.locationCode] = byLoc[s.locationCode] || Object.assign(blank(), { code: s.locationCode, name: s.locationName });
+      add(l, s);
+      var ck = s.locationCode + '|' + s.typeCode;
+      add(cells[ck] = cells[ck] || blank(), s);
+      if (s.finalResult === 'Fail') {
+        failed.push(s);
+        ((opts.failParams || {})[s.code] || []).forEach(function (p) {
+          var x = params[p.code] = params[p.code] || { code: p.code, name: p.name, count: 0 };
+          x.count++;
+        });
+        var where = str(s.sampleLocation).trim();
+        if (where) {
+          var rk = s.locationCode + '|' + where.toLowerCase();
+          var r = repeats[rk] = repeats[rk] || { locationCode: s.locationCode, locationName: s.locationName, sampleLocation: where, fails: 0, last: '' };
+          r.fails++;
+          if (s.bookingDate > r.last) r.last = s.bookingDate;
+        }
+      }
+    });
+    // turnaround of reports issued in the period
+    var issued = samples.filter(function (s) { return done(s) && s.reportingDate >= from && s.reportingDate <= to && s.bookingDate; });
+    var onTime = 0, tatSum = 0;
+    var tat = TAT_BUCKETS.map(function (b) { return { label: b.label, min: b.min, max: b.max, count: 0 }; });
+    issued.forEach(function (s) {
+      var d = Math.max(0, diffDays(s.bookingDate, s.reportingDate));
+      tatSum += d;
+      if (!s.dueDate || s.reportingDate <= s.dueDate) onTime++;
+      for (var i = 0; i < tat.length; i++) if (d >= tat[i].min && (tat[i].max === null || d <= tat[i].max)) { tat[i].count++; break; }
+    });
+    tat.forEach(function (b) { b.pct = issued.length ? Math.round(b.count / issued.length * 100) : 0; });
+    var locList = Object.keys(byLoc).map(function (k) { var o = byLoc[k]; o.rate = rate(o); return o; });
+    var typeList = Object.keys(byType).map(function (k) { var o = byType[k]; o.rate = rate(o); return o; }).filter(function (o) { return o.tested; });
+    var order = (opts.types || []).map(function (t) { return t.code; });
+    typeList.sort(function (a, b) { return (order.indexOf(a.code) + 1 || 99) - (order.indexOf(b.code) + 1 || 99); });
+    var matrix = locList.filter(function (l) { return l.tested; }).map(function (l) {
+      var row = { code: l.code, name: l.name, tested: l.tested, pass: l.pass, fail: l.fail, rate: l.rate, cells: {} };
+      typeList.forEach(function (t) { var c = cells[l.code + '|' + t.code]; if (c) row.cells[t.code] = { tested: c.tested, pass: c.pass, fail: c.fail, rate: rate(c) }; });
+      return row;
+    }).sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+    var repeatList = Object.keys(repeats).map(function (k) { return repeats[k]; }).filter(function (r) { return r.fails >= 2; })
+      .sort(function (a, b) { return b.fails - a.fails || (a.last < b.last ? 1 : -1); });
+    failed.sort(function (a, b) {
+      var ka = (a.reportingDate || a.bookingDate), kb = (b.reportingDate || b.bookingDate);
+      return ka < kb ? 1 : ka > kb ? -1 : (a.bookingDate < b.bookingDate ? 1 : -1);
+    });
+    return {
+      from: from, to: to, prev: prev,
+      totals: { tested: totals.tested, pass: totals.pass, fail: totals.fail, rate: rate(totals), prevTested: prevTested,
+        change: prevTested ? Math.round((totals.tested - prevTested) / prevTested * 100) : null },
+      reports: { issued: issued.length, onTime: onTime, late: issued.length - onTime, onTimePct: issued.length ? Math.round(onTime / issued.length * 100) : null,
+        avgDays: issued.length ? Math.round(tatSum / issued.length * 10) / 10 : null },
+      locationsCovered: locList.filter(function (l) { return l.tested; }).length, locationsTotal: (opts.locations || []).length || locList.length,
+      trend: bks.map(function (b) { var t = b.pass + b.fail; return { key: b.key, label: b.label, from: b.from, to: b.to, pass: b.pass, fail: b.fail, tested: t, rate: t ? Math.round(b.pass / t * 1000) / 10 : null }; }),
+      trendUnit: bks.length && bks[0].from === bks[0].to ? 'day' : 'month',
+      byType: typeList,
+      byLocation: locList.filter(function (l) { return l.tested; }).sort(function (a, b) { return (a.rate - b.rate) || (b.tested - a.tested); }),
+      byParam: Object.keys(params).map(function (k) { return params[k]; }).sort(function (a, b) { return b.count - a.count; }),
+      tat: tat, matrix: matrix, repeats: repeatList,
+      recentFailed: failed.slice(0, 10).map(function (s) { return s.code; })
+    };
+  }
+
   return {
+    buckets: buckets, previousRange: previousRange, mis: mis, TAT_BUCKETS: TAT_BUCKETS,
     fyRange: fyRange,
     pad: pad, str: str, toNumber: toNumber, roundSig: roundSig, splitList: splitList,
     isIsoDate: isIsoDate, addDays: addDays, diffDays: diffDays, weekday: weekday,

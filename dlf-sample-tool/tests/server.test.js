@@ -555,7 +555,7 @@ test('archive: finished samples before the financial year move once, nothing is 
   assert.equal(dashBefore.archivable, 5, 'the dashboard reminded the admin before…');
   assert.equal(dashBefore.reportsToPrint, 5, '(4 old reports never printed + 1 this year)');
   assert.equal(pv.unprinted, 4, 'the preview warned that 4 approved reports were never printed');
-  assert.deepEqual(env.ok(env.admin, 'dashboard'), Object.assign({}, dashBefore, { archivable: 0, reportsToPrint: 1 }), '…and only that changed after');
+  assert.deepEqual(env.ok(env.admin, 'dashboard'), Object.assign({}, dashBefore, { archivable: 0, reportsToPrint: 1, wip: Object.assign({}, dashBefore.wip, { print: { WT: 1 } }) }), '…and only that changed after');
   const repAfter = env.ok(env.admin, 'testReport', { bookingId: oldMixed.bookingId });
   assert.deepEqual(repAfter.samples.map((x) => x.code), reportBefore.samples.map((x) => x.code), 'a booking split between archive and live still reports in full');
   assert.deepEqual(repAfter.samples[0].results, reportBefore.samples[0].results);
@@ -777,4 +777,80 @@ test('sample location, sign-in with email, pending filters, reviewers list appro
   for (let i = 0; i < 3; i++) env.api(null, 'login', { username: 'collector7@example.com', password: 'wrong-pass1' });
   for (let i = 0; i < 2; i++) env.api(null, 'login', { username: 'collector7', password: 'wrong-pass1' });
   assert.match(env.api(null, 'login', { username: 'collector7', password: 'Collect123' }).error, /Too many failed attempts/);
+});
+
+test('drill-downs, dashboard periods, MIS (staff and customer), customer values once printed', () => {
+  const env = fresh();
+  const users = seedBasics(env);
+  env.ok(env.admin, 'settingsSave', { values: { 'Require Review': 'No', 'Max Backdate Days': '30' } });
+  const book = (date, loc, lines) => env.ok(users.booker, 'createBooking', { bookingDate: date, locationCode: loc, concernedPerson: 'Chef X', collectedBy: 'Collector One', lines });
+  const w = (where) => Object.assign({}, lineWater, { sampleLocation: where });
+  const pass = { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } }, fail = { COLI: { text: 'Present' }, ECOLI: { text: 'Absent' } };
+  const spec = (t, p) => Object.assign({}, env.rows('M_Specs').find((s) => s['Sample Type'] === t && s.Parameter === p));
+  env.ok(env.admin, 'masterSave', { master: 'specs', record: Object.assign(spec('WT', 'COLI'), { 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent' }) });
+  env.ok(env.admin, 'masterSave', { master: 'specs', record: Object.assign(spec('WT', 'ECOLI'), { 'Limit Type': 'Allowed Values', 'Allowed Values': 'Absent' }) });
+  const a = book('2026-11-02', 'A', [w('Kitchen tap 2'), w('Kitchen tap 2'), w('Bar ice')]);
+  const b = book('2026-11-12', 'B', [w('Pantry')]);
+  const open = book('2026-11-13', 'A', [w('Lobby')]);
+  env.ok(users.analyst, 'saveResults', { items: [
+    { code: a.codes[0], values: fail }, { code: a.codes[1], values: fail }, { code: a.codes[2], values: pass }, { code: b.codes[0], values: pass }
+  ] });
+
+  // register drill filters
+  const reg = (f) => env.ok(env.admin, 'register', f).rows.map((r) => r.code).sort();
+  assert.deepEqual(reg({ result: 'Fail', failedParam: 'COLI' }), [a.codes[0], a.codes[1]].sort());
+  assert.deepEqual(reg({ failedParam: 'ECOLI' }), []);
+  assert.deepEqual(reg({ sampleLocation: ' kitchen TAP 2 ' }), [a.codes[0], a.codes[1]].sort());
+  assert.deepEqual(reg({ reportFrom: '2026-11-13', reportTo: '2026-11-13' }).length, 4);
+  assert.deepEqual(reg({ tatMin: 11 }), [a.codes[0], a.codes[1], a.codes[2]].sort(), 'booked 2 Nov, reported 13 Nov = 11 days');
+  assert.deepEqual(reg({ tatMax: 1 }), [b.codes[0]]);
+  assert.deepEqual(reg({ late: true }), [a.codes[0], a.codes[1], a.codes[2]].sort(), 'due 7 Nov, reported 13 Nov');
+  assert.deepEqual(reg({ dueFrom: '2026-11-18', dueTo: '2026-11-18' }), [open.codes[0]], 'due-date filter lists only open samples');
+  assert.deepEqual(reg({ company: 'Test Company Ltd', locationCode: 'B' }), [b.codes[0]]);
+
+  // dashboard periods
+  const dm = env.ok(env.admin, 'dashboard', { period: 'month' });
+  assert.equal(dm.period.from, '2026-11-01');
+  assert.equal(dm.period.to, '2026-11-13', 'not beyond today');
+  assert.deepEqual([dm.periodBooked, dm.periodTested, dm.periodPass, dm.periodFail, dm.periodRate], [5, 4, 2, 2, 50]);
+  assert.equal(dm.seriesUnit, 'day');
+  assert.deepEqual(dm.series.find((x) => x.key === '2026-11-02'), { key: '2026-11-02', label: '02 Nov', from: '2026-11-02', to: '2026-11-02', booked: 3, pass: 1, fail: 2 });
+  assert.deepEqual(dm.wip.results, { WT: 1 });
+  assert.equal(env.ok(env.admin, 'dashboard', { period: 'fy' }).seriesUnit, 'month');
+  const dt = env.ok(env.admin, 'dashboard', {});
+  assert.equal(dt.period.kind, 'today');
+  assert.equal(dt.series.length, 14, 'today: the last 14 days');
+
+  // MIS: staff (all or filtered) and customers (own locations only)
+  const mis = env.ok(env.admin, 'mis', { kind: 'month' });
+  assert.deepEqual([mis.totals.tested, mis.totals.pass, mis.totals.fail], [4, 2, 2]);
+  assert.deepEqual(mis.byParam, [{ code: 'COLI', name: 'Coliform Count', count: 2 }]);
+  assert.deepEqual(mis.repeats.map((r) => [r.locationCode, r.sampleLocation, r.fails]), [['A', 'Kitchen tap 2', 2]]);
+  assert.deepEqual(mis.recentFailed.map((r) => [r.code, r.failed]).sort(), [[a.codes[0], ['Coliform Count']], [a.codes[1], ['Coliform Count']]].sort());
+  assert.ok(mis.companies.includes('Test Company Ltd'));
+  assert.equal(env.ok(env.admin, 'mis', { kind: 'month', locationCode: 'B' }).totals.tested, 1);
+  assert.equal(env.ok(users.viewer, 'mis', { kind: 'fy' }).range.label, 'FY 2026-27');
+  assert.match(env.api(env.admin, 'mis', { kind: 'custom', from: '2026-11-10', to: '2026-11-01' }).error, /before/);
+  const c = env.ok(env.admin, 'userSave', { username: 'club_a', fullName: 'Club A', roles: ['Customer'], locations: ['A'], active: true, isNew: true });
+  const ct = env.login('club_a', c.tempPassword);
+  const cm = env.ok(ct, 'mis', { kind: 'month', locationCode: 'B', company: 'x' });
+  assert.equal(cm.totals.tested, 3, 'own location only, whatever is asked');
+  assert.equal(cm.companies, undefined);
+  assert.deepEqual(cm.byLocation.map((l) => l.code), ['A']);
+  assert.match(env.api(users.booker, 'mis', {}).error, /Booking users only book/);
+
+  // customers: values only after the report is printed
+  let cs = env.ok(ct, 'getSample', { code: a.codes[0] });
+  assert.deepEqual([cs.results.length, cs.valuesShown, cs.sample.printed], [0, false, false]);
+  assert.deepEqual(env.ok(ct, 'register', { failedParam: 'COLI' }).rows.map((r) => Object.keys(r.values).length), [0, 0]);
+  env.ok(env.admin, 'recordPrint', { items: [{ code: a.codes[0], certificateNo: 'C-77' }] });
+  cs = env.ok(ct, 'getSample', { code: a.codes[0] });
+  assert.equal(cs.valuesShown, true);
+  assert.deepEqual(cs.results.map((r) => [r.paramName, r.display, r.result]), [['Coliform Count', 'Present', 'Fail'], ['E. coli', 'Absent', 'Pass']]);
+  assert.equal(cs.sample.certificateNo, undefined, 'certificate number itself is not shown');
+  const cr = env.ok(ct, 'register', { failedParam: 'COLI' });
+  assert.equal(cr.rows.find((r) => r.code === a.codes[0]).values.COLI.display, 'Present');
+  assert.deepEqual(cr.rows.find((r) => r.code === a.codes[1]).values, {}, 'unprinted report: no values');
+  assert.ok(cr.params.some((p) => p.code === 'COLI'));
+  assert.deepEqual(env.ok(ct, 'register', { locationCode: 'B' }).rows, []);
 });

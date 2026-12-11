@@ -36,8 +36,10 @@ async function shot(page, name) {
     await page.fill('#lg-pass', 'AdminPass123');
     await page.click('#lg-btn');
     await page.waitForSelector('#nav button.active');
-    await page.waitForSelector('.card .v');
-    assert.equal(await page.locator('#nav button').count(), 10);
+    await page.waitForSelector('.kpi .v');
+    assert.equal(await page.locator('#nav button').count(), 11);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).fontFamily.split(',')[0].replace(/"/g, '')), 'Inter', 'professional UI font');
+    assert.equal(await page.evaluate(() => document.fonts.check('600 16px Inter') && document.fonts.check('800 16px "Plus Jakarta Sans"')), true, 'web fonts loaded');
     await shot(page, '01-dashboard');
     step('login + dashboard');
 
@@ -48,7 +50,7 @@ async function shot(page, name) {
     await page.waitForSelector('#bk-form');
     await page.waitForTimeout(2000); // dashboard reply arrives meanwhile
     assert.equal(await page.locator('#bk-form').count(), 1, 'still on New Booking');
-    assert.equal(await page.locator('#main .card .v').count(), 0, 'dashboard did not replace the page');
+    assert.equal(await page.locator('#main .kpi .v').count(), 0, 'dashboard did not replace the page');
     assert.equal(await page.getAttribute('#nav button.active', 'data-view'), 'booking');
     delays.dashboard = 0;
     step('late dashboard reply is ignored after switching screens');
@@ -202,6 +204,61 @@ async function shot(page, name) {
     await shot(page, '12-summary-yearly');
     step('daily / weekly / monthly / yearly summaries');
 
+    // ---- Drill-down: summary figures → samples → back up the trail
+    await page.selectOption('#su-kind', 'monthly');
+    await page.click('#su-go');
+    await page.waitForSelector('#su-out h2:has-text("20")');
+    const passKpi = page.locator('#su-out .kpi:has-text("Pass")').first();
+    const passN = Number(await passKpi.locator('.v').textContent());
+    await passKpi.click();
+    await page.waitForSelector('#main .crumb a:has-text("Summary")');
+    await page.waitForSelector('#sm-out tr[data-code], #sm-out .empty');
+    assert.match(await page.textContent('#main h2'), /^Passed · /);
+    assert.equal(await page.locator('#sm-out tr[data-code]').count(), passN, 'the list has exactly the samples behind the figure');
+    assert.equal(await page.locator('#sm-out tr[data-code] .badge.Pass').count(), passN);
+    await shot(page, '28-drill-from-summary');
+    await page.click('#main .crumb a:has-text("Summary")');
+    await page.waitForSelector('#su-out .kpi');
+    step('summary figure opens its samples; the trail leads back');
+
+    // dashboard: period switch, figure → samples, chart bar → samples
+    await page.click('#nav button[data-view=dashboard]');
+    await page.waitForSelector('#db-period');
+    await page.click('#db-period button[data-k=month]');
+    await page.waitForSelector('#db-period button.on[data-k=month]');
+    await page.waitForSelector('.kpi:has-text("Booked") .v');
+    const bookedN = Number((await page.locator('.kpi:has-text("Booked") .v').textContent()).replace(/,/g, ''));
+    await shot(page, '29-dashboard-month');
+    await page.click('.kpi:has-text("Booked")');
+    await page.waitForSelector('#main .crumb a:has-text("Dashboard")');
+    await page.waitForSelector('#sm-out tr[data-code], #sm-out .empty');
+    const listed = await page.locator('#sm-out tr[data-code]').count();
+    const shownTotal = await page.textContent('#sm-note');
+    assert.ok(listed === bookedN || new RegExp('of ' + bookedN).test(shownTotal), 'booked this month: ' + bookedN + ' vs listed ' + listed);
+    await page.click('#main .crumb a:has-text("Dashboard")');
+    await page.waitForSelector('#db-period button.on[data-k=month]');
+    await page.locator('svg.chart rect.hit').first().click();
+    await page.waitForSelector('#main .crumb a:has-text("Dashboard")');
+    assert.match(await page.textContent('#main h2'), /^(Booked|Passed|Failed) · /);
+    // work-in-progress cell
+    await page.click('#nav button[data-view=dashboard]');
+    await page.waitForSelector('.kpi .v');
+    const wip = page.locator('.card:has-text("Work in progress") a.drill').first();
+    await wip.click();
+    await page.waitForSelector('#sm-out tr[data-code]');
+    step('dashboard: period switch, figures and chart bars open their samples');
+
+    // staff MIS: charts, click a location bar
+    await page.click('#nav button[data-view=mis]');
+    await page.waitForSelector('#mis-kind');
+    assert.ok(await page.locator('svg.chart').count() >= 4, 'MIS charts');
+    await shot(page, '30-mis-staff');
+    await page.locator('.card:has-text("Pass rate by location") svg g.hit').first().click();
+    await page.waitForSelector('#main .crumb a:has-text("MIS")');
+    await page.waitForSelector('#sm-out tr[data-code]');
+    assert.equal(await page.locator('#sm-out tr[data-code] .badge.Reported').count(), await page.locator('#sm-out tr[data-code]').count(), 'completed samples only');
+    step('MIS for staff: charts, click a bar for its samples');
+
     // ---- Masters: set a food TPC limit
     await page.click('#nav button[data-view=masters]');
     await page.click('.tabs button[data-m=specs]');
@@ -297,16 +354,19 @@ async function shot(page, name) {
     await cust.fill('#pw-new2', 'ClubPass123');
     await cust.click('#pw-btn');
     await cust.waitForSelector('#nav button.active');
-    assert.deepEqual(await cust.locator('#nav button').allTextContents(), ['Dashboard', 'Samples'], 'customer sees only Dashboard and Samples');
-    await cust.waitForSelector('h2:has-text("Completed samples")');
-    const custCards = await cust.locator('#main .cards').first().locator('.v').allTextContents();
-    assert.equal(custCards.length, 3, 'completed / pass / fail');
-    assert.equal(Number(custCards[0]), Number(custCards[1]) + Number(custCards[2]));
+    assert.deepEqual(await cust.locator('#nav button').allTextContents(), ['MIS Dashboard', 'Samples'], 'customer sees only the MIS dashboard and samples');
+    await cust.waitForSelector('h2:has-text("Food safety MIS")');
+    const tested = Number((await cust.locator('.kpi:has-text("Samples tested") .v').textContent()).replace(/,/g, ''));
+    const failedN = Number((await cust.locator('.kpi:has(.k:text-is("Failed")) .v').textContent()).replace(/,/g, ''));
+    assert.ok(tested >= 2, 'tested ' + tested);
+    assert.ok(await cust.locator('svg.chart').count() >= 4, 'MIS charts');
+    assert.equal(await cust.locator('#mis-company').count(), 0, 'no client picker for customers');
     await shot(cust, '15-customer-dashboard');
-    await cust.locator('#main .card.click').first().click();
+    await cust.click('.kpi:has-text("Samples tested")');
     await cust.waitForSelector('#sm-out table');
+    await cust.waitForSelector('#main .crumb a:has-text("MIS Dashboard")');
     const custRows = await cust.locator('#sm-out tbody tr').count();
-    assert.equal(custRows, Number(custCards[0]), 'list matches the dashboard figure');
+    assert.equal(custRows, tested, 'list matches the dashboard figure');
     assert.equal(await cust.locator('#sm-out tbody tr .badge:has-text("Reported")').count(), custRows, 'only completed samples');
     assert.equal(await cust.locator('#sm-form [name=status]').count(), 0);
     await shot(cust, '16-customer-samples');
@@ -314,8 +374,16 @@ async function shot(page, name) {
     await cust.waitForSelector('#modal-body .kv');
     assert.equal(await cust.locator('#modal-body [data-a]').count(), 0, 'no edit/reject/report buttons');
     assert.doesNotMatch(await cust.textContent('#modal-body'), /Concerned person|Results/);
+    await cust.click('#modal .modal-head [data-action=close-modal]');
+    await cust.click('#main .crumb a:has-text("MIS Dashboard")');
+    await cust.waitForSelector('.kpi:has(.k:text-is("Failed"))');
+    if (failedN) {
+      await cust.click('.kpi:has(.k:text-is("Failed"))');
+      await cust.waitForSelector('#sm-out tr[data-code]');
+      assert.equal(await cust.locator('#sm-out tr[data-code]').count(), failedN);
+    }
     await cust.close();
-    step('customer: own completed samples and pass/fail dashboard only');
+    step('customer: MIS dashboard of own locations; figures open their completed samples');
 
     // ---- Settings preview
     await page.click('#nav button[data-view=settings]');
@@ -364,11 +432,11 @@ async function shot(page, name) {
     // ---- Reporting user: print approved reports in the format, record certificate numbers, mark sent
     {
       const rp = await newUser('report1', ['Reporting']);
-      assert.deepEqual(await rp.locator('#nav button').allTextContents(), ['Dashboard', 'Samples', 'Reports', 'Summary']);
-      await rp.waitForSelector('.card:has-text("Reports to print")');
-      const toPrint = Number(await rp.locator('.card:has-text("Reports to print") .v').textContent());
+      assert.deepEqual(await rp.locator('#nav button').allTextContents(), ['Dashboard', 'Samples', 'Reports', 'MIS', 'Summary']);
+      await rp.waitForSelector('.kpi:has-text("Reports to print")');
+      const toPrint = Number(await rp.locator('.kpi:has-text("Reports to print") .v').textContent());
       assert.ok(toPrint >= 2, 'approved demo samples wait for printing: ' + toPrint);
-      await rp.click('.card:has-text("Reports to print")');
+      await rp.click('.kpi:has-text("Reports to print")');
       await rp.waitForSelector('#pq-out tr[data-code]');
       assert.equal(await rp.locator('#pq-out tr[data-code]').count(), toPrint);
       // pick the two water reports of the first booking
@@ -468,6 +536,30 @@ async function shot(page, name) {
     await page.click('#modal .modal-head [data-action=close-modal]');
     step('review: search approved reports and open one');
 
+    // ---- Customer: values appear once the report is printed
+    {
+      const c2 = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+      c2.on('pageerror', (e) => errors.push('pageerror(customer2): ' + e.message));
+      await c2.goto(url);
+      await c2.fill('#lg-user', 'club_a');
+      await c2.fill('#lg-pass', 'ClubPass123');
+      await c2.click('#lg-btn');
+      await c2.waitForSelector('.kpi .v');
+      await c2.click('#nav button[data-view=samples]');
+      await c2.fill('#sm-form [name=from]', '');
+      await c2.fill('#sm-form [name=q]', 'Kitchen RO');
+      await c2.click('#sm-go');
+      await c2.waitForSelector('#sm-out tr[data-code]');
+      assert.match(await c2.textContent('#sm-out'), /Absent/, 'printed report: values in the list');
+      await c2.locator('#sm-out tr[data-code]').first().click();
+      await c2.waitForSelector('#modal-body table');
+      assert.match(await c2.textContent('#modal-body'), /Coliform Count/);
+      assert.doesNotMatch(await c2.textContent('#modal-body'), /FRAC\/26/, 'certificate number not shown to customers');
+      await shot(c2, '31-customer-values-after-print');
+      await c2.close();
+    }
+    step('customer: result values visible once the report is printed');
+
     // ---- Archiving the previous financial year
     {
       const tok = app.ok(null, 'login', { username: 'admin', password: 'AdminPass123' }).token;
@@ -556,7 +648,15 @@ async function shot(page, name) {
     const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, 'no horizontal page scroll on phone (overflow ' + overflow + 'px)');
     await shot(phone, '11-phone-booking');
-    step('phone layout has no horizontal scroll');
+    for (const [view, sel, name] of [['dashboard', '.kpi .v', '32-phone-dashboard'], ['mis', '#mis-kind', '33-phone-mis']]) {
+      await phone.click('#nav button[data-view=' + view + ']');
+      await phone.waitForSelector(sel);
+      await phone.waitForSelector('svg.chart');
+      const ov = await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(ov <= 0, view + ': no horizontal page scroll on phone (overflow ' + ov + 'px)');
+      await shot(phone, name);
+    }
+    step('phone layout has no horizontal scroll (booking, dashboard, MIS)');
 
     assert.deepEqual(errors, [], 'no browser errors');
     console.log('\nUI walk-through passed.');

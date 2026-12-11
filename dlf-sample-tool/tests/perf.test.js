@@ -13,14 +13,16 @@ const LIVE = {
   'init': [12, 1000], 'dashboard': [10, 200000], 'samples: last 30 days': [21, 100000], 'samples: text search, all dates': [27, 255000],
   'sample detail': [22, 50000], 'results entry: Water': [20, 65000], 'review list': [10, 65000], 'summary: daily': [22, 230000],
   'summary: yearly': [22, 360000], 'test report (booking)': [21, 110000], 'save results (1 sample)': [22, 46000],
-  'approve (1 sample)': [8, 16000], 'new booking (1 sample)': [20, 16000]
+  'approve (1 sample)': [8, 16000], 'new booking (1 sample)': [20, 16000],
+  'MIS: financial year': [26, 400000], 'MIS: this month': [20, 215000]
 };
 // After archiving everything before this financial year, most screens read far less.
 const ARCHIVED = {
   'dashboard': [10, 36000], 'samples: last 30 days': [21, 35000], 'sample detail': [22, 11000], 'results entry: Water': [20, 14000],
   'review list': [10, 14000], 'summary: daily': [22, 41000], 'test report (booking)': [21, 19000], 'save results (1 sample)': [22, 9000],
   'approve (1 sample)': [8, 3000],
-  'summary: yearly': [28, 360000] // spans archived and live months, so it reads both
+  'summary: yearly': [28, 360000], // spans archived and live months, so it reads both
+  'MIS: financial year': [30, 190000], 'MIS: this month': [20, 40000] // FY also counts last FY (archived) for the comparison
 };
 
 function check(r, budgets) {

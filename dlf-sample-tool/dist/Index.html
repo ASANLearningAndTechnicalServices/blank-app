@@ -5,35 +5,46 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DLF Sample Tool</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap">
   <style>
   :root {
-    --bg: #f5f7fa;
+    --bg: #f3f5fb;
     --panel: #ffffff;
-    --ink: #1c2430;
-    --muted: #5b6676;
-    --line: #dde3ea;
-    --brand: #1f5fa8;
+    --ink: #141b2d;
+    --muted: #5d6782;
+    --line: #e4e8f2;
+    --brand: #4f46e5;
+    --brand-deep: #3730a3;
+    --brand-2: #7c3aed;
     --brand-ink: #ffffff;
-    --brand-soft: #e8f0fa;
-    --pass: #1e7a46;
-    --pass-soft: #e3f4ea;
-    --fail: #b42318;
-    --fail-soft: #fde8e6;
-    --warn: #9a6400;
-    --warn-soft: #fff4dc;
-    --info-soft: #eef1f5;
-    --radius: 8px;
-    --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
+    --brand-soft: #eef0ff;
+    --pass: #059669;
+    --pass-soft: #e6f7f1;
+    --fail: #e11d48;
+    --fail-soft: #fde8ee;
+    --warn: #d97706;
+    --warn-soft: #fff4e0;
+    --info: #0284c7;
+    --info-soft: #e4f4fd;
+    --rev: #7c3aed;
+    --rev-soft: #f1ebff;
+    --teal: #0d9488;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(20, 27, 45, .06), 0 4px 14px rgba(20, 27, 45, .05);
+    --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    --font-head: "Plus Jakarta Sans", Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
   button, input, select, textarea { font: inherit; color: inherit; }
-  h1, h2, h3, h4 { margin: 0 0 .5rem; line-height: 1.25; }
-  h2 { font-size: 1.25rem; }
-  h3 { font-size: 1.05rem; }
+  h1, h2, h3, h4 { margin: 0 0 .5rem; line-height: 1.25; font-family: var(--font-head); font-weight: 700; letter-spacing: -.01em; }
+  h2 { font-size: 1.35rem; }
+  h3 { font-size: 1.02rem; }
   a { color: var(--brand); }
   .boot { padding: 3rem; text-align: center; color: var(--muted); }
-  .hidden { display: none !important; }
+  .hidden, [hidden] { display: none !important; }
   .muted { color: var(--muted); }
   .small { font-size: 12px; }
   .nowrap { white-space: nowrap; }
@@ -41,33 +52,87 @@
   .center { text-align: center; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
   .error-text { color: var(--fail); white-space: pre-line; }
+  .bad { color: var(--fail) !important; }
+  .up { color: var(--pass); }
+  .down { color: var(--fail); }
 
   /* Layout */
-  .topbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--brand); color: var(--brand-ink); }
-  .topbar .title { font-weight: 600; font-size: 15px; }
-  .topbar .sub { opacity: .8; font-size: 12px; }
+  .topbar { display: flex; align-items: center; gap: 12px; padding: 12px 22px; background: linear-gradient(100deg, var(--brand-deep), var(--brand) 45%, var(--brand-2)); color: var(--brand-ink); }
+  .topbar .title { font-family: var(--font-head); font-weight: 800; font-size: 18px; letter-spacing: .1px; }
+  .topbar .sub { opacity: .85; font-size: 12.5px; }
   .topbar .spacer { flex: 1; }
-  .topbar button { background: rgba(255,255,255,.15); border: 0; color: inherit; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
-  .topbar button:hover { background: rgba(255,255,255,.25); }
-  .nav { display: flex; gap: 4px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
-  .nav button { border: 0; background: transparent; padding: 7px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; color: var(--muted); }
+  .topbar .who { font-size: 13px; opacity: .95; }
+  .topbar button { background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.28); color: inherit; padding: 6px 14px; border-radius: 999px; cursor: pointer; font-weight: 500; }
+  .topbar button:hover { background: rgba(255,255,255,.28); }
+  .nav { display: flex; gap: 4px; padding: 8px 18px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; position: sticky; top: 0; z-index: 20; }
+  .nav button { border: 0; background: transparent; padding: 8px 14px; border-radius: 10px; cursor: pointer; white-space: nowrap; color: var(--muted); font-weight: 500; }
+  .nav button:hover { background: #f5f6fc; color: var(--ink); }
   .nav button.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
   .nav button .count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--brand); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
-  main { padding: 16px; max-width: 1400px; margin: 0 auto; }
+  main { padding: 20px 22px; max-width: 1440px; margin: 0 auto; }
 
   /* Panels */
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; margin-bottom: 16px; }
+  .panel { background: var(--panel); border: 0; border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; margin-bottom: 16px; }
   .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
   .panel-head h2, .panel-head h3 { margin: 0; flex: 1; }
+  .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin: 2px 0 14px; }
+  .page-head h2 { margin: 0; font-size: 1.5rem; }
+  .head-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .crumb { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .crumb a { color: var(--brand); font-weight: 600; text-decoration: none; }
+  .crumb a:hover { text-decoration: underline; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); }
+  .card { background: var(--panel); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); margin-bottom: 16px; min-width: 0; }
+  .card h3 { margin: 0 0 2px; }
+  .card .note { font-size: 12px; color: var(--muted); margin: 0 0 8px; background: none; padding: 0; }
   .card .k { font-size: 12px; color: var(--muted); }
-  .card .v { font-size: 24px; font-weight: 600; margin-top: 2px; }
+  .card .v { font-size: 24px; font-weight: 700; margin-top: 2px; font-family: var(--font-head); }
   .card.pass .v { color: var(--pass); }
   .card.fail .v { color: var(--fail); }
   .card.warn .v { color: var(--warn); }
   .card.click { cursor: pointer; }
-  .card.click:hover { border-color: var(--brand); }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .grid2 > .card, .grid3 > .card { margin-bottom: 16px; }
+
+  /* Headline figures: every one opens the samples behind it */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .kpi { background: #fff; border-radius: var(--radius); padding: 14px 16px 14px 20px; box-shadow: var(--shadow); position: relative; overflow: hidden; min-width: 0; }
+  .kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--c); }
+  .kpi .k { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+  .kpi .v { font-family: var(--font-head); font-size: 28px; font-weight: 800; color: var(--c); line-height: 1.2; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi .d { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .kpi .go-hint { position: absolute; right: 12px; top: 12px; font-size: 12px; color: var(--c); opacity: .75; }
+  .kpi.hit { cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
+  .kpi.hit:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(20,27,45,.08), 0 10px 22px rgba(20,27,45,.09); }
+  a.drill { color: var(--brand); font-weight: 600; text-decoration: none; border-bottom: 1px dashed rgba(79, 70, 229, .45); cursor: pointer; }
+  a.drill:hover { border-bottom-style: solid; }
+  a.drill.bad { border-bottom-color: rgba(225, 29, 72, .45); }
+  .seg { display: inline-flex; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 3px; flex-wrap: wrap; }
+  .seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 9px; font-size: 13px; color: var(--muted); cursor: pointer; font-weight: 500; }
+  .seg button.on { background: var(--brand); color: #fff; font-weight: 600; }
+  .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; background: #fff; border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 16px; margin-bottom: 14px; }
+  .filters .field { min-width: 170px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 12px; }
+  .chip { background: var(--brand-soft); color: var(--brand-deep); border-radius: 999px; padding: 3px 11px; font-size: 12.5px; font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin: 0 0 4px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: 0; }
+
+  /* Charts */
+  svg.chart { width: 100%; height: auto; display: block; font-family: var(--font); }
+  svg.chart .gl { stroke: #eef1f7; }
+  svg.chart .ax { font-size: 10.5px; fill: var(--muted); }
+  svg.chart .lg { font-size: 12px; fill: var(--ink); }
+  svg.chart .val { font-size: 11.5px; font-weight: 600; fill: var(--ink); }
+  svg.chart .big { font-family: var(--font-head); font-size: 22px; font-weight: 800; fill: var(--ink); }
+  svg.chart .hit { cursor: pointer; }
+  svg.chart .hit:hover .mk, svg.chart .mk.hit:hover { opacity: .78; }
+  table.heat td.h-ok { background: #e6f7f1; }
+  table.heat td.h-mid { background: #fff4e0; }
+  table.heat td.h-bad { background: #fde8ee; }
+  table.heat td.h-ok a { color: #047857; }
+  table.heat td.h-mid a { color: #b45309; }
+  table.heat td.h-bad a { color: #be123c; }
 
   /* Forms */
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
@@ -76,16 +141,16 @@
   .field .req::after { content: " *"; color: var(--fail); }
   .field .help { font-size: 11.5px; color: var(--muted); }
   input[type=text], input[type=password], input[type=number], input[type=date], input[type=email], select, textarea {
-    width: 100%; padding: 7px 9px; border: 1px solid #c7d0db; border-radius: 6px; background: #fff; min-height: 34px;
+    width: 100%; padding: 8px 10px; border: 1px solid #d5dbe8; border-radius: 10px; background: #fff; min-height: 36px;
   }
   input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
   input[readonly], input:disabled, select:disabled { background: #f1f3f6; color: var(--muted); }
   textarea { min-height: 60px; resize: vertical; }
   .check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
-  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 6px; border: 1px solid #c7d0db; background: #fff; cursor: pointer; min-height: 34px; white-space: nowrap; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 15px; border-radius: 10px; border: 1px solid #cfd4f3; background: #fff; color: var(--brand); font-weight: 600; cursor: pointer; min-height: 36px; white-space: nowrap; }
   .btn:hover { border-color: var(--brand); }
-  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn.primary { background: linear-gradient(100deg, var(--brand), var(--brand-2)); border-color: transparent; color: #fff; box-shadow: 0 2px 6px rgba(79, 70, 229, .25); }
   .btn.primary:hover { filter: brightness(1.08); }
   .btn.danger { color: var(--fail); border-color: #f0b8b2; }
   .btn.small { padding: 3px 9px; min-height: 28px; font-size: 13px; }
@@ -93,30 +158,30 @@
   .icon-btn { border: 0; background: transparent; font-size: 22px; line-height: 1; cursor: pointer; color: var(--muted); padding: 2px 8px; }
 
   /* Tables */
-  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  th { background: #f3f6f9; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; position: sticky; top: 0; z-index: 1; }
+  th, td { padding: 9px 11px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { background: #f8f9fd; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; position: sticky; top: 0; z-index: 1; letter-spacing: .01em; }
   tbody tr:last-child td { border-bottom: 0; }
   tr.clickable { cursor: pointer; }
-  tr.clickable:hover td { background: #f7fafd; }
-  tr.total td { font-weight: 600; background: #f8fafc; }
+  tr.clickable:hover td { background: #f6f5ff; }
+  tr.total td { font-weight: 600; background: #f8f9fd; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .empty { padding: 24px; text-align: center; color: var(--muted); }
 
   /* Badges */
-  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--info-soft); color: var(--muted); }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; background: #eef1f7; color: var(--muted); }
   .badge.Pass { background: var(--pass-soft); color: var(--pass); }
   .badge.Fail { background: var(--fail-soft); color: var(--fail); }
   .badge.Review { background: var(--warn-soft); color: var(--warn); }
-  .badge.Booked { background: var(--brand-soft); color: var(--brand); }
-  .badge.Entered { background: var(--warn-soft); color: var(--warn); }
+  .badge.Booked { background: var(--info-soft); color: var(--info); }
+  .badge.Entered { background: var(--rev-soft); color: var(--rev); }
   .badge.Reported { background: var(--pass-soft); color: var(--pass); }
   .badge.Rejected { background: #eceff3; color: #6b7280; text-decoration: line-through; }
   .badge.overdue { background: var(--fail-soft); color: var(--fail); }
 
   /* Booking lines */
-  .line-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin-bottom: 10px; background: #fbfcfe; }
+  .line-card { border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: #fbfbff; }
   .line-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .line-head .n { font-weight: 600; flex: 1; }
 
@@ -131,29 +196,29 @@
   .row-msg.err { color: var(--fail); }
   .row-msg.ok { color: var(--pass); }
   .note { background: var(--warn-soft); color: var(--warn); border-radius: 6px; padding: 4px 8px; font-size: 12px; margin-top: 4px; }
-  .callout { background: var(--brand-soft); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 12px; }
+  .callout { background: var(--brand-soft); color: var(--brand-deep); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; }
   .callout.warn { background: var(--warn-soft); color: #6b4700; }
 
   /* Tabs */
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-  .tabs button { border: 1px solid var(--line); background: #fff; padding: 6px 12px; border-radius: 16px; cursor: pointer; }
-  .tabs button.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+  .tabs button { border: 1px solid var(--line); background: #fff; padding: 6px 14px; border-radius: 999px; cursor: pointer; font-weight: 500; color: var(--muted); }
+  .tabs button.active { background: var(--brand); color: #fff; border-color: var(--brand); font-weight: 600; }
 
   /* Modal + toast */
   .modal { position: fixed; inset: 0; background: rgba(16, 24, 40, .45); display: flex; align-items: flex-start; justify-content: center; padding: 40px 12px; z-index: 50; overflow-y: auto; }
-  .modal-box { background: #fff; border-radius: 10px; width: min(760px, 100%); box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+  .modal-box { background: #fff; border-radius: 16px; width: min(760px, 100%); box-shadow: 0 20px 50px rgba(20,27,45,.25); }
   .modal-head { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   .modal-head h3 { flex: 1; margin: 0; }
   #modal-body { padding: 16px; }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
-  .toast-item { background: #1c2430; color: #fff; padding: 9px 14px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,.2); max-width: 90vw; white-space: pre-line; }
+  .toast-item { background: #141b2d; color: #fff; padding: 10px 16px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.2); max-width: 90vw; white-space: pre-line; }
   .toast-item.error { background: var(--fail); }
   .toast-item.success { background: var(--pass); }
 
   .login { max-width: 380px; margin: 8vh auto; }
   .kv { display: grid; grid-template-columns: 160px 1fr; gap: 4px 12px; }
   .kv div:nth-child(odd) { color: var(--muted); }
-  .temp-pass { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 20px; background: var(--brand-soft); padding: 8px 12px; border-radius: 6px; display: inline-block; letter-spacing: 1px; }
+  .temp-pass { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 20px; background: var(--brand-soft); padding: 8px 12px; border-radius: 10px; display: inline-block; letter-spacing: 1px; }
   .busy { opacity: .6; pointer-events: none; }
 
   /* Printable report */
@@ -192,7 +257,15 @@
   td.na { text-align: center; }
   .modal-box:has(.cert-sheet) { width: min(900px, 100%); }
 
+  @media (max-width: 1000px) {
+    .grid2, .grid3 { grid-template-columns: minmax(0, 1fr); }
+  }
   @media (max-width: 640px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .kpi .v { font-size: 22px; }
+    svg.chart .ax { font-size: 15px; }
+    svg.chart .lg, svg.chart .val { font-size: 14px; }
+    .page-head h2 { font-size: 1.25rem; }
     main { padding: 10px; }
     .panel { padding: 12px; }
     .kv { grid-template-columns: 1fr; }
@@ -205,6 +278,9 @@
     body:not(.print-report) .no-print, body:not(.print-report) .nav, body:not(.print-report) .topbar { display: none !important; }
     html, body, body.print-report { background: #fff !important; }
     .panel { box-shadow: none; border: 0; padding: 0; }
+    .card, .kpi { box-shadow: none; border: 1px solid #dde2ee; break-inside: avoid; }
+    .grid2, .grid3 { display: block; }
+    .nav, .topbar { display: none !important; }
     th { position: static; }
   }
 </style>
@@ -474,12 +550,13 @@
 
   // ===================================================================== shell
   var VIEWS = [
-    { id: 'dashboard', label: 'Dashboard', roles: null, render: viewDashboard, when: function () { return !bookingOnly(); } },
+    { id: 'dashboard', label: function () { return isCustomer() ? 'MIS Dashboard' : 'Dashboard'; }, roles: null, render: viewDashboard, when: function () { return !bookingOnly(); } },
     { id: 'booking', label: 'New Booking', roles: ['Booking'], render: viewBooking },
     { id: 'samples', label: 'Samples', roles: null, render: viewSamples, when: function () { return !bookingOnly(); } },
     { id: 'results', label: 'Results Entry', roles: ['Analyst'], render: viewResults },
     { id: 'review', label: 'Review', roles: ['Reviewer'], render: viewReview, when: function () { return S.init.settings.requireReview; } },
     { id: 'reports', label: 'Reports', roles: ['Reporting'], render: viewPrinting },
+    { id: 'mis', label: 'MIS', roles: null, render: viewMis, when: function () { return !isCustomer() && !bookingOnly(); } },
     { id: 'summary', label: 'Summary', roles: null, render: viewSummary, when: function () { return !isCustomer() && !bookingOnly(); } },
     { id: 'masters', label: 'Masters', roles: ['Admin'], render: viewMasters },
     { id: 'users', label: 'Users', roles: ['Admin'], render: viewUsers },
@@ -495,9 +572,19 @@
     $('#app').innerHTML =
       '<div class="topbar no-print"><div><div class="title">' + esc(S.init.settings.labName) + '</div>' +
       '<div class="sub">Sample booking, results &amp; reports</div></div><div class="spacer"></div>' +
-      '<span class="small who">' + esc(u.fullName) + ' · ' + esc(u.roles.join(', ')) + '</span>' +
+      '<span class="who">' + esc(u.fullName) + ' · ' + esc(u.roles.join(', ')) + '</span>' +
       '<button id="btn-pw" type="button">Password</button><button id="btn-out" type="button">Sign out</button></div>' +
       '<nav class="nav no-print" id="nav"></nav><main id="main"></main>';
+    // Any figure, chart mark or link with data-go opens what is behind it; data-open opens one sample.
+    $('#main').addEventListener('click', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-go],[data-open],[data-scroll]') : null;
+      if (!t) return;
+      e.preventDefault();
+      if (t.hasAttribute('data-open')) { openSample(t.getAttribute('data-open')); return; }
+      if (t.hasAttribute('data-scroll')) { var to = $(t.getAttribute('data-scroll')); if (to) to.scrollIntoView({ behavior: 'smooth' }); return; }
+      var g = JSON.parse(t.getAttribute('data-go'));
+      go(g.view, g.state);
+    });
     $('#btn-out').addEventListener('click', logout);
     $('#btn-pw').addEventListener('click', function () {
       var body = openModal('Change password', passwordForm(false));
@@ -515,9 +602,16 @@
     // A link with filters (e.g. a dashboard card) runs its search straight away.
     if (state) S.vs[v.id] = Object.assign({}, S.vs[v.id] || {}, state, { autoSearch: true });
     $('#nav').innerHTML = visibleViews().map(function (x) {
-      return '<button type="button" data-view="' + x.id + '" class="' + (x.id === v.id ? 'active' : '') + '">' + esc(x.label) + '</button>';
+      return '<button type="button" data-view="' + x.id + '" class="' + (x.id === v.id ? 'active' : '') + '">' + esc(typeof x.label === 'function' ? x.label() : x.label) + '</button>';
     }).join('');
-    $$('#nav button').forEach(function (b) { b.addEventListener('click', function () { go(b.getAttribute('data-view')); }); });
+    $$('#nav button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        // a tab opened from the menu starts without the drill-down that may have led there before
+        var id = b.getAttribute('data-view'), vs = S.vs[id];
+        if (vs && ((vs.trail && vs.trail.length) || vs.title)) S.vs[id] = {};
+        go(b.getAttribute('data-view'));
+      });
+    });
     // Each visit renders into its own container. If you move to another screen before a slow screen
     // finishes loading, its container is no longer on the page, so its late reply changes nothing.
     var host = $('#main');
@@ -538,79 +632,306 @@
   }
 
   // ===================================================================== dashboard
-  function viewDashboard(main) {
-    if (isCustomer()) return viewCustomerDashboard(main);
-    return call('dashboard').then(function (d) {
-      var card = function (label, value, cls, target) {
-        return '<div class="card ' + (cls || '') + (target ? ' click' : '') + '"' + (target ? ' data-go="' + esc(JSON.stringify(target)) + '"' : '') +
-          '><div class="k">' + esc(label) + '</div><div class="v">' + esc(value) + '</div></div>';
+  // ===================================================================== charts (built in, SVG; every mark can open the samples behind it)
+  var CH = { booked: '#6366f1', pass: '#10b981', fail: '#f43f5e', warn: '#f59e0b', info: '#0ea5e9', violet: '#8b5cf6', teal: '#14b8a6', line: '#4f46e5',
+    cats: ['#6366f1', '#0ea5e9', '#f59e0b', '#14b8a6', '#a855f7', '#f43f5e', '#84cc16', '#ec4899'] };
+  function fmtNum(v) { return v === null || v === undefined ? '—' : Number(v).toLocaleString('en-IN'); }
+  function fmtPct(v) { return v === null || v === undefined ? '—' : (Math.round(v * 10) / 10) + '%'; }
+  function goAttr(g) { return g ? ' data-go="' + esc(JSON.stringify(g)) + '"' : ''; }
+  function niceMax(v) {
+    if (v <= 4) return 4;
+    if (v <= 8) return 8;
+    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+    var steps = [1, 2, 2.5, 5, 10];
+    for (var i = 0; i < steps.length; i++) if (steps[i] * p >= v) return steps[i] * p;
+    return 10 * p;
+  }
+  /**
+   * Column chart. items: [{label, groups: [[{v, color, go, tip}, …stacked], …side by side]}];
+   * line (optional): {values: [n|null], min, max, color, name} drawn against a % axis on the right.
+   */
+  function columns(o) {
+    var W = 760, H = 240, L = 40, R = o.line ? 48 : 12, T = 14, B = 30;
+    var items = o.items, n = Math.max(items.length, 1), slot = (W - L - R) / n, max = 1;
+    items.forEach(function (it) { it.groups.forEach(function (g) { var t = 0; g.forEach(function (x) { t += x.v || 0; }); if (t > max) max = t; }); });
+    var top = niceMax(max), ph = H - T - B, ticks = top % 4 === 0 ? 4 : 5;
+    var y = function (v) { return T + ph - v / top * ph; };
+    var svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img">';
+    for (var k = 0; k <= ticks; k++) {
+      var yy = y(top * k / ticks);
+      svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '" class="gl"/><text x="' + (L - 6) + '" y="' + (yy + 3) + '" class="ax" text-anchor="end">' + fmtNum(top * k / ticks) + '</text>';
+    }
+    var every = Math.ceil(n / 15);
+    items.forEach(function (it, i) {
+      var g = it.groups.length, gw = Math.max(3, Math.min(26, (slot * 0.78 - (g - 1) * 2) / g)), x0 = L + i * slot + (slot - gw * g - (g - 1) * 2) / 2;
+      it.groups.forEach(function (stack, gi) {
+        var x = x0 + gi * (gw + 2), base = 0;
+        stack.forEach(function (seg) {
+          if (!seg.v) return;
+          var y1 = y(base + seg.v), h = Math.max(1.5, y(base) - y1);
+          svg += '<rect class="mk' + (seg.go ? ' hit' : '') + '" x="' + x.toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + gw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="3" fill="' + seg.color + '"' + goAttr(seg.go) + '><title>' + esc(seg.tip || '') + '</title></rect>';
+          base += seg.v;
+        });
+      });
+      if (i % every === 0) svg += '<text x="' + (L + i * slot + slot / 2).toFixed(1) + '" y="' + (H - 10) + '" class="ax" text-anchor="middle">' + esc(it.label) + '</text>';
+    });
+    if (o.line) {
+      var ln = o.line, y2 = function (v) { return T + ph - (v - ln.min) / (ln.max - ln.min) * ph; }, pts = [];
+      ln.values.forEach(function (v, i) { if (v !== null && v !== undefined) pts.push([L + i * slot + slot / 2, y2(Math.max(ln.min, v)), v, items[i].label]); });
+      if (pts.length > 1) svg += '<polyline fill="none" stroke="' + ln.color + '" stroke-width="2.5" stroke-linejoin="round" points="' + pts.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ') + '"/>';
+      pts.forEach(function (p) { svg += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3.5" fill="#fff" stroke="' + ln.color + '" stroke-width="2"><title>' + esc(p[3] + ': ' + ln.name + ' ' + fmtPct(p[2])) + '</title></circle>'; });
+      svg += '<text x="' + (W - R + 6) + '" y="' + (T + 4) + '" class="ax" fill="' + ln.color + '">' + ln.max + '%</text><text x="' + (W - R + 6) + '" y="' + (T + ph + 3) + '" class="ax" fill="' + ln.color + '">' + ln.min + '%</text>';
+    }
+    return svg + '</svg>';
+  }
+  /** Donut with a clickable legend. items: [{label, v, color, go}] */
+  function donut(items, centre, sub) {
+    var tot = 0; items.forEach(function (x) { tot += x.v; });
+    var svg = '<svg class="chart" viewBox="0 0 380 230" role="img"><g transform="translate(112,115)">', a0 = -Math.PI / 2, R = 92, r = 58;
+    if (!tot) svg += '<circle r="' + ((R + r) / 2) + '" fill="none" stroke="#eef1f7" stroke-width="' + (R - r) + '"/>';
+    items.forEach(function (x) {
+      if (!x.v) return;
+      var a1 = a0 + x.v / tot * 2 * Math.PI - (x.v === tot ? 0.0001 : 0), big = a1 - a0 > Math.PI ? 1 : 0;
+      var P = function (a, rr) { return (Math.cos(a) * rr).toFixed(2) + ',' + (Math.sin(a) * rr).toFixed(2); };
+      svg += '<path class="mk' + (x.go ? ' hit' : '') + '" d="M' + P(a0, R) + 'A' + R + ',' + R + ' 0 ' + big + ' 1 ' + P(a1, R) + 'L' + P(a1, r) + 'A' + r + ',' + r + ' 0 ' + big + ' 0 ' + P(a0, r) + 'Z" fill="' + x.color + '" stroke="#fff" stroke-width="2"' + goAttr(x.go) +
+        '><title>' + esc(x.label + ': ' + fmtNum(x.v) + ' (' + Math.round(x.v / tot * 100) + '%)') + '</title></path>';
+      a0 = a1;
+    });
+    svg += '<text y="2" text-anchor="middle" class="big">' + esc(centre) + '</text><text y="20" text-anchor="middle" class="ax">' + esc(sub) + '</text></g>';
+    items.forEach(function (x, i) {
+      svg += '<g class="' + (x.go ? 'hit' : '') + '"' + goAttr(x.go) + '><rect x="238" y="' + (40 + i * 27) + '" width="12" height="12" rx="3" fill="' + x.color + '"/><text x="258" y="' + (50 + i * 27) + '" class="lg">' +
+        esc(x.label) + '  ' + (tot ? Math.round(x.v / tot * 100) : 0) + '%</text></g>';
+    });
+    return svg + '</svg>';
+  }
+  /** Horizontal bars. items: [{label, v, display, color, go, tip}], max */
+  function hbars(items, max) {
+    var H = Math.max(60, items.length * 30 + 8);
+    var svg = '<svg class="chart" viewBox="0 0 380 ' + H + '" role="img">';
+    items.forEach(function (x, i) {
+      var y = 6 + i * 30, w = max ? Math.max(2, 200 * x.v / max) : 2;
+      svg += '<g class="' + (x.go ? 'hit' : '') + '"' + goAttr(x.go) + '><title>' + esc(x.tip || (x.label + ': ' + x.display)) + '</title>' +
+        '<text x="0" y="' + (y + 15) + '" class="lg">' + esc(x.label.length > 18 ? x.label.slice(0, 17) + '…' : x.label) + '</text>' +
+        '<rect x="128" y="' + y + '" width="200" height="20" rx="6" fill="#f1f3f9"/><rect class="mk" x="128" y="' + y + '" width="' + w.toFixed(1) + '" height="20" rx="6" fill="' + x.color + '"/>' +
+        '<text x="' + (128 + w + 6).toFixed(1) + '" y="' + (y + 15) + '" class="val">' + esc(x.display) + '</text></g>';
+    });
+    return svg + '</svg>';
+  }
+  function legend(items) {
+    return '<div class="legend">' + items.map(function (x) { return '<span><i style="background:' + x[1] + (x[2] ? ';height:3px' : '') + '"></i>' + esc(x[0]) + '</span>'; }).join('') + '</div>';
+  }
+  function rateColor(v) { return v === null ? '#cbd2e1' : v >= 98 ? CH.pass : v >= 95 ? CH.warn : CH.fail; }
+
+  // ===================================================================== drill-down
+  /**
+   * Where a click on a figure goes: the Samples list showing exactly those samples (no filters left over from
+   * an earlier search), with the trail of screens that led there. form = Samples form fields; extra = other filters.
+   */
+  function drill(form, extra, trail, title) {
+    return { view: 'samples', state: Object.assign({ from: '', to: '', locationCode: '', typeCode: '', status: '', result: '', q: '', overdue: false, includeArchive: false, data: null },
+      form || {}, { extra: extra || {}, trail: trail || [], title: title || '' }) };
+  }
+  function linkTo(g, text, cls) { return '<a href="#" class="drill' + (cls ? ' ' + cls : '') + '"' + goAttr(g) + '>' + text + '</a>'; }
+  /** A count that links only when there is something to see. */
+  function countLink(n, g, text, cls) { return n ? linkTo(g, text, cls) : text; }
+  function kpi(label, value, color, g, sub) {
+    return '<div class="kpi' + (g ? ' hit' : '') + '" style="--c:' + color + '"' + goAttr(g) + '>' + (g ? '<span class="go-hint">View ›</span>' : '') +
+      '<div class="k">' + esc(label) + '</div><div class="v">' + value + '</div>' + (sub ? '<div class="d">' + sub + '</div>' : '') + '</div>';
+  }
+  function crumbs(trail, title) {
+    if (!trail || !trail.length) return '';
+    return '<div class="crumb no-print">' + trail.map(function (c) { return linkTo({ view: c.view, state: c.state }, esc(c.label)); }).join(' › ') + ' › <span>' + esc(title) + '</span></div>';
+  }
+  function extraChips(x) {
+    x = x || {};
+    var out = [];
+    if (x.open) out.push('Not yet reported');
+    if (x.failedParam) out.push('Failed: ' + (x.failedParamName || x.failedParam));
+    if (x.sampleLocation) out.push('Sample location: ' + x.sampleLocation);
+    if (x.company) out.push('Company: ' + x.company);
+    if (x.reportFrom || x.reportTo) out.push('Reported ' + (x.reportFrom === x.reportTo ? fmtDate(x.reportFrom) : fmtDate(x.reportFrom) + ' – ' + fmtDate(x.reportTo)));
+    if (x.dueFrom || x.dueTo) out.push('Due ' + (x.dueFrom === x.dueTo ? fmtDate(x.dueFrom) : fmtDate(x.dueFrom) + ' – ' + fmtDate(x.dueTo)));
+    if (x.tatMin !== undefined || x.tatMax !== undefined) out.push('Turnaround ' + (x.tatMax === undefined || x.tatMax === null ? x.tatMin + '+ days' : x.tatMin === x.tatMax ? x.tatMin + ' days' : x.tatMin + '–' + x.tatMax + ' days'));
+    if (x.late) out.push('Reported after due date');
+    return out;
+  }
+  function segButtons(id, opts, cur) {
+    return '<div class="seg no-print" id="' + id + '">' + opts.map(function (o) { return '<button type="button" data-k="' + o[0] + '" class="' + (o[0] === cur ? 'on' : '') + '">' + esc(o[1]) + '</button>'; }).join('') + '</div>';
+  }
+  function typeNameOf(code) { var t = L().allSampleTypes.filter(function (x) { return x.code === code; })[0]; return t ? t.name : code; }
+
+  // ===================================================================== dashboard (staff)
+  function viewDashboard(main, st) {
+    if (isCustomer()) return viewMis(main, st);
+    st.period = st.period || 'today';
+    var req = st.req = (st.req || 0) + 1;
+    return call('dashboard', { period: st.period }).then(function (d) {
+      if (!main.isConnected || req !== st.req) return;
+      var P = d.period, t = d.today;
+      var here = [{ label: 'Dashboard', view: 'dashboard', state: { period: st.period } }];
+      var D = function (form, extra, title) { return drill(form, extra, here, title); };
+      var pr = { from: P.from, to: P.to }, pl = P.kind === 'today' ? 'today' : P.label;
+      var types = L().sampleTypes;
+      var topTypes = function (o) {
+        return Object.keys(o).sort(function (a, b) { return o[b] - o[a]; }).slice(0, 3).map(function (c) { return esc(typeNameOf(c)) + ' ' + o[c]; }).join(' · ');
       };
-      var t = d.today;
       var review = S.init.settings.requireReview;
-      var byType = Object.keys(d.pendingByType);
+      var cards =
+        kpi('Booked ' + pl, fmtNum(d.periodBooked), 'var(--brand)', D(pr, {}, 'Booked · ' + P.label), P.kind === 'today' ? esc(fmtDate(t)) : esc(fmtDate(P.from)) + ' – ' + esc(fmtDate(P.to))) +
+        kpi('Awaiting results', fmtNum(d.pendingResults), 'var(--info)', can(['Analyst']) ? { view: 'results', state: {} } : D({ status: 'Booked' }, {}, 'Awaiting results'), topTypes(d.wip.results) || 'nothing waiting') +
+        (review ? kpi('Awaiting approval', fmtNum(d.awaitingReview), 'var(--rev)', can(['Reviewer']) ? { view: 'review', state: {} } : D({ status: 'Results Entered' }, {}, 'Awaiting approval'), topTypes(d.wip.approval) || 'nothing waiting') : '') +
+        (d.reportsToPrint !== null && d.reportsToPrint !== undefined && can(['Reporting'])
+          ? kpi('Reports to print', fmtNum(d.reportsToPrint), 'var(--warn)', { view: 'reports', state: { show: 'toPrint' } },
+            countLink(d.reportsNotSent, { view: 'reports', state: { show: 'notSent' } }, fmtNum(d.reportsNotSent) + ' printed, not sent'))
+          : kpi('Reports issued ' + pl, fmtNum(d.periodReported), 'var(--warn)', D({ status: 'Reported' }, { reportFrom: P.from, reportTo: P.to }, 'Reports issued · ' + P.label), 'approved in the period')) +
+        kpi('Overdue', fmtNum(d.overdue), 'var(--fail)', D({ overdue: true }, {}, 'Overdue'), countLink(d.dueToday, D({}, { dueFrom: t, dueTo: t }, 'Due today'), fmtNum(d.dueToday) + ' due today')) +
+        kpi('Pass rate ' + pl, fmtPct(d.periodRate), 'var(--pass)', D(Object.assign({ status: 'Reported' }, pr), {}, 'Tested · ' + P.label),
+          fmtNum(d.periodTested) + ' tested · ' + countLink(d.periodFail, D(Object.assign({ status: 'Reported', result: 'Fail' }, pr), {}, 'Failed · ' + P.label), fmtNum(d.periodFail) + ' fail', 'bad'));
+      var unit = d.seriesUnit === 'day' ? 'day' : 'month';
+      var chart = columns({ items: d.series.map(function (b) {
+        var r = { from: b.from, to: b.to }, lab = unit === 'day' ? fmtDate(b.from) : b.label;
+        return { label: b.label, groups: [
+          [{ v: b.booked, color: CH.booked, go: D(r, {}, 'Booked · ' + lab), tip: lab + ': ' + b.booked + ' booked' }],
+          [{ v: b.pass, color: CH.pass, go: D(Object.assign({ status: 'Reported', result: 'Pass' }, r), {}, 'Passed · ' + lab), tip: lab + ': ' + b.pass + ' pass' },
+            { v: b.fail, color: CH.fail, go: D(Object.assign({ status: 'Reported', result: 'Fail' }, r), {}, 'Failed · ' + lab), tip: lab + ': ' + b.fail + ' fail' }]
+        ] };
+      }) });
+      var cell = function (n, g, bad) { return '<td class="num">' + (n ? linkTo(g, fmtNum(n), bad ? 'bad' : '') : '<span class="muted">0</span>') + '</td>'; };
+      var wipRow = function (label, o, g, bad) {
+        var tot = 0; types.forEach(function (x) { tot += o[x.code] || 0; });
+        return '<tr><td>' + esc(label) + '</td>' + types.map(function (x) { return cell(o[x.code] || 0, g(x.code), bad); }).join('') + cell(tot, g(''), bad) + '</tr>';
+      };
       main.innerHTML =
         (d.archivable && can(['Admin']) ? '<div class="callout small" id="db-archive">' + esc(d.archivable) + ' finished sample(s) booked before ' + esc(fmtDate(d.archiveCutoff)) +
           ' can be moved to the archive to keep the tool fast. <button class="btn" data-go="' + esc(JSON.stringify({ view: 'settings' })) + '">Open Settings → Archive</button></div>' : '') +
-        '<div class="panel-head"><h2>Today · ' + esc(fmtDate(t)) + '</h2></div>' +
-        '<div class="cards">' +
-        card('Booked today', d.bookedToday, '', { view: 'samples', state: { from: t, to: t, status: '', overdue: false } }) +
-        card('Awaiting results', d.pendingResults, '', can(['Analyst']) ? { view: 'results' } : { view: 'samples', state: { status: 'Booked', from: '', to: '', overdue: false } }) +
-        (review ? card('Awaiting review', d.awaitingReview, d.awaitingReview ? 'warn' : '', can(['Reviewer']) ? { view: 'review', state: {} } : null) : '') +
-        card('Overdue', d.overdue, d.overdue ? 'fail' : '', { view: 'samples', state: { overdue: true, status: '', from: '', to: '' } }) +
-        card('Due today', d.dueToday, d.dueToday ? 'warn' : '') +
-        card('Reported today', d.reportedToday, 'pass') +
-        '</div>' +
-        (d.reportsToPrint !== null && d.reportsToPrint !== undefined && can(['Reporting']) ? '<div class="panel-head"><h3>Test reports</h3></div><div class="cards">' +
-          card('Reports to print', d.reportsToPrint, d.reportsToPrint ? 'warn' : '', { view: 'reports', state: { show: 'toPrint' } }) +
-          card('Printed, not sent to DLF', d.reportsNotSent, d.reportsNotSent ? 'warn' : '', { view: 'reports', state: { show: 'notSent' } }) + '</div>' : '') +
-        '<div class="panel-head"><h3>This month</h3></div><div class="cards">' +
-        card('Samples booked', d.monthBooked) + card('Pass', d.monthPass, 'pass') + card('Fail', d.monthFail, d.monthFail ? 'fail' : '') +
-        '</div>' +
-        '<div class="panel"><h3>Awaiting results by sample type</h3>' +
-        (byType.length ? '<div class="table-wrap"><table><thead><tr><th>Sample type</th><th class="num">Samples</th></tr></thead><tbody>' +
-          byType.map(function (k) { return '<tr><td>' + esc(k) + '</td><td class="num">' + d.pendingByType[k] + '</td></tr>'; }).join('') +
-          '</tbody></table></div>' : '<div class="empty">Nothing waiting.</div>') + '</div>';
-      $$('[data-go]', main).forEach(function (el) {
-        el.addEventListener('click', function () {
-          var g = JSON.parse(el.getAttribute('data-go'));
-          go(g.view, g.state);
-        });
+        '<div class="page-head"><div><div class="crumb">Today · ' + esc(fmtDate(t)) + '</div><h2>Lab overview</h2></div>' +
+        segButtons('db-period', [['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['fy', 'This FY']], st.period) + '</div>' +
+        '<div class="kpis">' + cards + '</div>' +
+        '<div class="grid2"><div class="card"><h3>' + (P.kind === 'today' ? 'Last 14 days' : P.label) + ' · samples by ' + unit + '</h3><div class="note">Booking date. Click a bar for its samples.</div>' +
+          legend([['Booked', CH.booked], ['Pass', CH.pass], ['Fail', CH.fail]]) + chart + '</div>' +
+        '<div class="card"><h3>Work in progress</h3><div class="note">Every figure opens the samples behind it</div><div class="table-wrap"><table><thead><tr><th>Stage</th>' +
+          types.map(function (x) { return '<th class="num">' + esc(x.name) + '</th>'; }).join('') + '<th class="num">Total</th></tr></thead><tbody>' +
+          wipRow('Awaiting results', d.wip.results, function (c) { return D({ status: 'Booked', typeCode: c }, {}, 'Awaiting results' + (c ? ' · ' + typeNameOf(c) : '')); }) +
+          (review ? wipRow('Awaiting approval', d.wip.approval, function (c) { return D({ status: 'Results Entered', typeCode: c }, {}, 'Awaiting approval' + (c ? ' · ' + typeNameOf(c) : '')); }) : '') +
+          (d.wip.print && can(['Reporting']) ? wipRow('To print', d.wip.print, function (c) { return { view: 'reports', state: { show: 'toPrint', typeCode: c } }; }) : '') +
+          wipRow('Overdue', d.wip.overdue, function (c) { return D({ overdue: true, typeCode: c }, {}, 'Overdue' + (c ? ' · ' + typeNameOf(c) : '')); }, true) +
+          '</tbody></table></div></div></div>';
+      $$('#db-period button', main).forEach(function (b) {
+        b.addEventListener('click', function () { st.period = b.getAttribute('data-k'); main.innerHTML = loading; viewDashboard(main, st); });
       });
     });
   }
 
-  /** Customers: completed samples of their locations, pass and fail, this month and this financial year. */
-  function viewCustomerDashboard(main) {
-    return call('dashboard').then(function (d) {
-      var card = function (label, value, cls, target) {
-        return '<div class="card ' + (cls || '') + (target ? ' click' : '') + '"' + (target ? ' data-go="' + esc(JSON.stringify(target)) + '"' : '') +
-          '><div class="k">' + esc(label) + '</div><div class="v">' + esc(value) + '</div></div>';
+  // ===================================================================== MIS dashboard (customers: their locations; staff: any client)
+  function viewMis(main, st) {
+    st.kind = st.kind || 'fy';
+    var staff = !isCustomer();
+    var req = st.req = (st.req || 0) + 1;
+    return call('mis', { kind: st.kind, from: st.from, to: st.to, company: st.company, locationCode: st.locationCode }).then(function (d) {
+      if (!main.isConnected || req !== st.req) return;
+      var r = d.range, T = d.totals, Rp = d.reports;
+      var here = [{ label: staff ? 'MIS' : 'MIS Dashboard', view: staff ? 'mis' : 'dashboard', state: { kind: st.kind, from: st.from, to: st.to, company: st.company, locationCode: st.locationCode } }];
+      var scopeForm = staff && st.locationCode ? { locationCode: st.locationCode } : {};
+      var scopeExtra = staff && st.company ? { company: st.company } : {};
+      var D = function (form, extra, title) {
+        return drill(Object.assign({}, scopeForm, form), Object.assign({}, scopeExtra, extra || {}), here, title);
       };
-      var monthFrom = d.today.slice(0, 8) + '01';
-      var block = function (title, o, from, to) {
-        return '<div class="panel-head"><h3>' + esc(title) + '</h3></div><div class="cards">' +
-          card('Completed samples', o.completed, '', { view: 'samples', state: { from: from, to: to, result: '' } }) +
-          card('Pass', o.pass, 'pass', { view: 'samples', state: { from: from, to: to, result: 'Pass' } }) +
-          card('Fail', o.fail, o.fail ? 'fail' : '', { view: 'samples', state: { from: from, to: to, result: 'Fail' } }) + '</div>';
-      };
-      main.innerHTML =
-        '<div class="panel-head"><h2>Completed samples</h2><span class="muted small">Samples are counted by sampling date. Click a figure to see the samples.</span></div>' +
-        block('This month', d.month, monthFrom, d.today) +
-        block(d.fy.label + ' (' + fmtDate(d.fy.from) + ' – ' + fmtDate(d.fy.to) + ')', d.year, d.fy.from, d.fy.to) +
-        '<div class="panel"><h3>By location</h3>' + (d.byLocation.length ?
-          '<div class="table-wrap"><table><thead><tr><th>Location</th><th class="num">This month: pass</th><th class="num">fail</th><th class="num">' + esc(d.fy.label) + ': pass</th><th class="num">fail</th></tr></thead><tbody>' +
-          d.byLocation.map(function (l) {
-            return '<tr><td>' + esc(l.name) + ' (' + esc(l.code) + ')</td><td class="num">' + l.month.pass + '</td><td class="num">' + l.month.fail + '</td><td class="num">' + l.year.pass + '</td><td class="num">' + l.year.fail + '</td></tr>';
-          }).join('') + '</tbody></table></div>' : '<div class="empty">No completed samples this financial year.</div>') + '</div>' +
-        (d.recentFailed.length ? '<div class="panel"><h3>Recent failed samples</h3><div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Sampled</th><th>Location</th><th>Sample</th></tr></thead><tbody>' +
-          d.recentFailed.map(function (s) {
-            return '<tr class="clickable" data-code="' + esc(s.code) + '"><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) + '</td><td>' + esc(s.locationName) +
-              '</td><td>' + esc(s.typeName) + (s.category ? ' – ' + esc(s.category) : '') + ': ' + esc(s.details) + '</td></tr>';
-          }).join('') + '</tbody></table></div></div>' : '');
-      $$('[data-go]', main).forEach(function (el) {
-        el.addEventListener('click', function () { var g = JSON.parse(el.getAttribute('data-go')); go(g.view, g.state); });
+      var rng = { from: r.from, to: r.to, status: 'Reported' };
+      var failTypes = d.byType.filter(function (x) { return x.fail; }).sort(function (a, b) { return b.fail - a.fail; }).slice(0, 3).map(function (x) { return esc(x.name) + ' ' + x.fail; }).join(' · ');
+      var change = T.change === null ? 'no samples in the previous period' : '<b class="' + (T.change >= 0 ? 'up' : 'down') + '">' + (T.change >= 0 ? '▲ ' : '▼ ') + Math.abs(T.change) + '%</b> vs previous period';
+      var cards =
+        kpi('Samples tested', fmtNum(T.tested), 'var(--brand)', D(rng, {}, 'Tested · ' + r.label), change) +
+        kpi('Pass rate', fmtPct(T.rate), 'var(--pass)', D(Object.assign({ result: 'Pass' }, rng), {}, 'Passed · ' + r.label), fmtNum(T.pass) + ' passed') +
+        kpi('Failed', fmtNum(T.fail), 'var(--fail)', D(Object.assign({ result: 'Fail' }, rng), {}, 'Failed · ' + r.label), failTypes || 'no failures') +
+        kpi('Reports on time', fmtPct(Rp.onTimePct), 'var(--teal)', D({ status: 'Reported' }, { reportFrom: r.from, reportTo: r.to }, 'Reports issued · ' + r.label),
+          (Rp.avgDays === null ? '' : 'avg ' + Rp.avgDays + ' days · ') + countLink(Rp.late, D({ status: 'Reported' }, { reportFrom: r.from, reportTo: r.to, late: true }, 'Late reports · ' + r.label), fmtNum(Rp.late) + ' late', 'bad')) +
+        kpi('Locations covered', fmtNum(d.locationsCovered), 'var(--info)', D(rng, {}, 'Tested · ' + r.label), 'of ' + fmtNum(d.locationsTotal)) +
+        '<div class="kpi hit" style="--c:var(--rev)" data-scroll="#mis-repeats"><span class="go-hint">View ›</span><div class="k">Repeat failures</div><div class="v">' + fmtNum(d.repeats.length) +
+          '</div><div class="d">same sample location failed 2+ times</div></div>';
+      var unitLab = d.trendUnit === 'day' ? 'day' : 'month';
+      var rates = d.trend.map(function (b) { return b.rate; }).filter(function (v) { return v !== null; });
+      var lo = rates.length ? Math.max(0, Math.floor((Math.min.apply(null, rates) - 1) / 5) * 5) : 90;
+      var trend = columns({
+        items: d.trend.map(function (b) {
+          var lab = unitLab === 'day' ? fmtDate(b.from) : b.label;
+          return { label: b.label, groups: [[
+            { v: b.pass, color: CH.pass, go: D({ from: b.from, to: b.to, status: 'Reported', result: 'Pass' }, {}, 'Passed · ' + lab), tip: lab + ': ' + b.pass + ' pass' },
+            { v: b.fail, color: CH.fail, go: D({ from: b.from, to: b.to, status: 'Reported', result: 'Fail' }, {}, 'Failed · ' + lab), tip: lab + ': ' + b.fail + ' fail' }]] };
+        }),
+        line: { values: d.trend.map(function (b) { return b.rate; }), min: lo === 100 ? 90 : lo, max: 100, color: CH.line, name: 'pass rate' }
       });
-      $$('tr[data-code]', main).forEach(function (tr) { tr.addEventListener('click', function () { openSample(tr.getAttribute('data-code')); }); });
+      var typeDonut = donut(d.byType.map(function (x, i) {
+        return { label: x.name, v: x.tested, color: CH.cats[i % CH.cats.length], go: D(Object.assign({ typeCode: x.code }, rng), {}, x.name + ' · ' + r.label) };
+      }), fmtNum(T.tested), 'samples');
+      var locBars = hbars(d.byLocation.slice(0, 12).map(function (x) {
+        return { label: x.name, v: x.rate || 0, display: fmtPct(x.rate), color: rateColor(x.rate), tip: x.name + ': ' + fmtPct(x.rate) + ' of ' + x.tested + ' (' + x.fail + ' fail)',
+          go: D(Object.assign({ locationCode: x.code }, rng), {}, x.name + ' · ' + r.label) };
+      }), 100);
+      var pmax = d.byParam.length ? d.byParam[0].count : 1;
+      var parBars = d.byParam.length ? hbars(d.byParam.slice(0, 10).map(function (x) {
+        return { label: x.name, v: x.count, display: fmtNum(x.count), color: CH.violet, go: D(Object.assign({ result: 'Fail' }, rng), { failedParam: x.code, failedParamName: x.name }, 'Failed ' + x.name + ' · ' + r.label) };
+      }), pmax) : '<div class="empty">No failures in this period.</div>';
+      var tatBars = hbars(d.tat.map(function (b) {
+        return { label: b.label, v: b.pct, display: b.pct + '%', color: b.min >= 6 ? CH.fail : CH.info, tip: b.label + ': ' + b.count + ' report(s)',
+          go: D({ status: 'Reported' }, { reportFrom: r.from, reportTo: r.to, tatMin: b.min, tatMax: b.max === null ? undefined : b.max }, 'Turnaround ' + b.label + ' · ' + r.label) };
+      }), 100);
+      var types = d.byType;
+      var heat = d.matrix.length ? '<div class="table-wrap"><table class="heat"><thead><tr><th>Location</th>' + types.map(function (x) { return '<th class="num">' + esc(x.name) + '</th>'; }).join('') +
+        '<th class="num">Tested</th><th class="num">Fail</th></tr></thead><tbody>' + d.matrix.map(function (row) {
+          return '<tr><td>' + linkTo(D(Object.assign({ locationCode: row.code }, rng), {}, row.name + ' · ' + r.label), esc(row.name)) + '</td>' + types.map(function (x) {
+            var c = row.cells[x.code];
+            if (!c) return '<td class="num muted">–</td>';
+            var cls = c.rate >= 98 ? 'h-ok' : c.rate >= 95 ? 'h-mid' : 'h-bad';
+            return '<td class="num ' + cls + '">' + linkTo(D(Object.assign({ locationCode: row.code, typeCode: x.code }, rng), {}, row.name + ' · ' + x.name + ' · ' + r.label), fmtPct(c.rate)) + '<div class="small muted">' + c.tested + '</div></td>';
+          }).join('') + '<td class="num">' + fmtNum(row.tested) + '</td><td class="num">' + (row.fail ? linkTo(D(Object.assign({ locationCode: row.code, result: 'Fail' }, rng), {}, 'Failed · ' + row.name + ' · ' + r.label), fmtNum(row.fail), 'bad') : '0') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="empty">No completed samples in this period.</div>';
+      var repeats = d.repeats.length ? '<div class="table-wrap"><table><thead><tr><th>Location</th><th>Sample location</th><th class="num">Failures</th><th>Last</th></tr></thead><tbody>' +
+        d.repeats.map(function (x) {
+          return '<tr><td>' + esc(x.locationName) + '</td><td>' + linkTo(D({ from: r.from, to: r.to, locationCode: x.locationCode, status: 'Reported', result: 'Fail' }, { sampleLocation: x.sampleLocation }, 'Repeat failures · ' + x.sampleLocation), esc(x.sampleLocation)) +
+            '</td><td class="num"><b class="bad">' + x.fails + '</b></td><td class="nowrap">' + esc(fmtDate(x.last)) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="empty">No sample location failed more than once.</div>';
+      var recent = d.recentFailed.length ? '<div class="table-wrap"><table><thead><tr><th>Sampled</th><th>Location</th><th>Sample</th><th>Failed</th></tr></thead><tbody>' +
+        d.recentFailed.map(function (x) {
+          return '<tr class="clickable" data-open="' + esc(x.code) + '"><td class="nowrap">' + esc(fmtDate(x.bookingDate)) + '</td><td>' + esc(x.locationName) + '</td><td><a href="#" class="drill">' + esc(x.typeName + (x.category ? ' – ' + x.category : '')) + '</a>' +
+            '<div class="small muted">' + esc(x.details) + (x.sampleLocation ? ' · ' + esc(x.sampleLocation) : '') + '</div></td><td>' + x.failed.map(function (n) { return '<span class="badge Fail">' + esc(n) + '</span>'; }).join(' ') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="empty">No failures in this period.</div>';
+      var fyLab = 'This FY';
+      main.innerHTML =
+        '<div class="page-head"><div><div class="crumb">' + (staff ? (st.company ? esc(st.company) : 'All clients') + (st.locationCode ? ' · ' + esc(typeof st.locationCode === 'string' ? (L().allLocations.filter(function (l) { return l.code === st.locationCode; })[0] || { name: st.locationCode }).name : '') : '') : 'Your locations') +
+          ' · ' + esc(r.label) + ' (' + esc(fmtDate(r.from)) + ' – ' + esc(fmtDate(r.to)) + ')</div><h2>' + (staff ? 'Client MIS' : 'Food safety MIS') + '</h2></div>' +
+          '<div class="head-tools">' + segButtons('mis-kind', [['month', 'This month'], ['3m', 'Last 3 months'], ['fy', fyLab], ['custom', 'Custom']], st.kind) +
+          '<button class="btn no-print" id="mis-print">Print / PDF</button></div></div>' +
+        '<div class="filters no-print" id="mis-filters"' + (st.kind === 'custom' || staff ? '' : ' hidden') + '>' +
+          (st.kind === 'custom' ? field('From', '<input type="date" id="mis-from" value="' + esc(st.from || r.from) + '">') + field('To', '<input type="date" id="mis-to" value="' + esc(st.to || r.to) + '">') : '') +
+          (staff ? field('Client (company)', '<select id="mis-company">' + options(d.companies || [], st.company, 'All clients') + '</select>') +
+            field('Location', '<select id="mis-loc">' + options(allLocOptions(), st.locationCode, 'All') + '</select>') : '') +
+          '<button class="btn primary" id="mis-go">Apply</button></div>' +
+        '<div class="kpis">' + cards + '</div>' +
+        '<div class="grid2"><div class="card"><h3>' + (unitLab === 'day' ? 'Daily' : 'Monthly') + ' trend</h3><div class="note">Samples tested (bars) and pass rate (line) · click a bar for its samples</div>' +
+          legend([['Pass', CH.pass], ['Fail', CH.fail], ['Pass rate %', CH.line, true]]) + trend + '</div>' +
+          '<div class="card"><h3>By sample type</h3><div class="note">Share of samples tested · click a slice</div>' + typeDonut + '</div></div>' +
+        '<div class="grid3"><div class="card"><h3>Pass rate by location</h3><div class="note">Lowest first · click a bar</div>' + (d.byLocation.length ? locBars : '<div class="empty">No completed samples.</div>') + '</div>' +
+          '<div class="card"><h3>Failures by parameter</h3><div class="note">Which tests fail most · click a bar</div>' + parBars + '</div>' +
+          '<div class="card"><h3>Turnaround</h3><div class="note">Days from sampling to report, for reports issued in the period</div>' + tatBars + '</div></div>' +
+        '<div class="grid2"><div class="card"><h3>Location × sample type</h3><div class="note">Pass rate (samples tested underneath) · click a cell</div>' + heat + '</div>' +
+          '<div class="card"><h3>Recent failures</h3><div class="note">Latest first · click for details</div>' + recent + '</div></div>' +
+        '<div class="card" id="mis-repeats"><h3>Repeat failures</h3><div class="note">The same sample location failing two or more times in the period</div>' + repeats + '</div>' +
+        (staff ? '' : '<p class="small muted">Result values are shown for samples whose signed report has been issued.</p>');
+      $$('#mis-kind button', main).forEach(function (b) {
+        b.addEventListener('click', function () {
+          st.kind = b.getAttribute('data-k');
+          if (st.kind === 'custom') { st.from = st.from || r.from; st.to = st.to || r.to; }
+          main.innerHTML = loading; viewMis(main, st);
+        });
+      });
+      if ($('#mis-go', main)) $('#mis-go', main).addEventListener('click', function () {
+        if ($('#mis-from', main)) { st.from = $('#mis-from', main).value; st.to = $('#mis-to', main).value; }
+        if ($('#mis-company', main)) { st.company = $('#mis-company', main).value; st.locationCode = $('#mis-loc', main).value; }
+        main.innerHTML = loading; viewMis(main, st);
+      });
+      $('#mis-print', main).addEventListener('click', function () { window.print(); });
+    }).catch(function (e) {
+      if (main.isConnected) main.innerHTML = '<div class="panel"><div class="error-text">' + esc(e.message || e) + '</div></div>';
     });
   }
 
@@ -793,7 +1114,11 @@
   function viewSamples(main, st) {
     if (st.from === undefined) { st.from = addDays(today(), -30); st.to = today(); }
     main.innerHTML =
-      '<div class="panel no-print"><div class="panel-head"><h2>' + (isCustomer() ? 'Completed samples' : 'Samples') + '</h2></div><form id="sm-form" class="grid">' +
+      crumbs(st.trail, st.title) +
+      '<div class="panel no-print"><div class="panel-head"><h2>' + esc(st.title || (isCustomer() ? 'Completed samples' : 'Samples')) + '</h2></div>' +
+      (extraChips(st.extra).length ? '<div class="chips">' + extraChips(st.extra).map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('') +
+        '<button type="button" class="btn small" id="sm-clear">Clear these filters</button></div>' : '') +
+      '<form id="sm-form" class="grid">' +
       field('Booked from', '<input type="date" name="from" value="' + esc(st.from || '') + '">') +
       field('Booked to', '<input type="date" name="to" value="' + esc(st.to || '') + '">') +
       field('Location', '<select name="locationCode">' + options(allLocOptions(), st.locationCode, 'All') + '</select>') +
@@ -818,8 +1143,7 @@
       read();
       var out = $('#sm-out', main), before = out.innerHTML, ok = false;
       out.innerHTML = loading;
-      var q = { from: st.from, to: st.to, locationCode: st.locationCode, typeCode: st.typeCode, status: st.status, result: st.result, q: st.q, overdue: st.overdue, includeArchive: st.includeArchive, open: !!st.open };
-      st.open = false;
+      var q = Object.assign({}, st.extra || {}, { from: st.from, to: st.to, locationCode: st.locationCode, typeCode: st.typeCode, status: st.status, result: st.result, q: st.q, overdue: st.overdue, includeArchive: st.includeArchive });
       return run(btn, function () {
         return call('register', q).then(function (d) { ok = true; st.data = d; renderSampleTable(out, d); });
       }).then(function () { if (!ok) out.innerHTML = before; });
@@ -827,12 +1151,12 @@
     $('#sm-go', main).addEventListener('click', function () { search(this); });
     if ($('#sm-pending', main)) $('#sm-pending', main).addEventListener('click', function () {
       // every sample still awaiting results or review, whenever it was booked
-      form.elements.from.value = ''; form.elements.to.value = '';
-      if (form.elements.status) form.elements.status.value = '';
-      form.elements.result.value = ''; form.elements.q.value = '';
-      if (form.elements.overdue) form.elements.overdue.checked = false;
-      st.open = true;
-      search(this);
+      var g = drill({}, { open: true }, [], 'Pending samples');
+      go(g.view, g.state);
+    });
+    if ($('#sm-clear', main)) $('#sm-clear', main).addEventListener('click', function () {
+      st.extra = {}; st.trail = []; st.title = '';
+      viewSamples(main, st);
     });
     form.addEventListener('submit', function (e) { e.preventDefault(); search($('#sm-go', main)); });
     $('#sm-csv', main).addEventListener('click', function () {
@@ -918,7 +1242,8 @@
         if (d.report.sentToDlf) acts.push('<button class="btn" data-a="unsent">Mark not sent</button>');
       }
       if (d.customer) {
-        html += '<p class="small muted" style="margin-top:12px">The signed test report is sent to you by the laboratory.</p>';
+        html += (d.valuesShown ? '' : '<p class="small muted" style="margin-top:12px">Result values appear here once the signed report has been issued.</p>') +
+          '<p class="small muted" style="margin-top:12px">The signed test report is sent to you by the laboratory.</p>';
       } else if (d.archived) {
         html += '<p class="small muted" style="margin-top:12px" id="dt-archived">Archived (booked before ' + esc(fmtDate(S.init.settings.archivedBefore)) + '): read-only.</p>';
       } else if (s.status === 'Booked' && can(['Booking'])) acts.push('<button class="btn" data-a="edit">Edit booking</button>');
@@ -1062,6 +1387,7 @@
     });
     st.typeCode = '';
     renderResultsTabs(main, st, null);
+    if (st.autoSearch) { st.autoSearch = false; $('#rs-pending', main).click(); }
     return Promise.resolve();
   }
 
@@ -1522,42 +1848,68 @@
     else $('#su-out', body).innerHTML = '<div class="panel empty">Choose a period and press <b>Show summary</b>.</div>';
   }
 
+  /** Summary for a period; every figure opens the samples behind it. */
   function summaryHtml(d) {
     var T = d.totals, tat = d.tat;
-    var card = function (k, v, cls) { return '<div class="card ' + (cls || '') + '"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v === null ? '—' : v) + '</div></div>'; };
+    var here = [{ label: 'Summary', view: 'summary', state: {} }];
+    var D = function (form, extra, title) { return drill(Object.assign({ from: d.from, to: d.to }, form), extra, here, title + ' · ' + d.range.label); };
+    var n = function (v, g, bad) { return v ? linkTo(g, fmtNum(v), bad ? 'bad' : '') : '<span class="muted">0</span>'; };
     var typeHeads = d.types.map(function (t) { return '<th class="num">' + esc(t.name) + '</th>'; }).join('');
+    var monthEnd = function (ym) { var y = +ym.slice(0, 4), m = +ym.slice(5, 7); return addDays(m === 12 ? (y + 1) + '-01-01' : y + '-' + ('0' + (m + 1)).slice(-2) + '-01', -1); };
+    var issued = { reportFrom: d.from, reportTo: d.to };
     var html = '<div class="panel"><div class="panel-head"><h2>Summary · ' + esc(d.range.label) + '</h2><span class="muted small">' +
-      esc(fmtDate(d.from)) + (d.from !== d.to ? ' to ' + esc(fmtDate(d.to)) : '') + '</span></div>' +
-      '<div class="cards">' + card('Samples received', T.received) + card('Rejected', T.rejected) + card('Tested', T.tested) +
-      card('Pass', T.pass, 'pass') + card('Fail', T.fail, T.fail ? 'fail' : '') + card('Results pending', T.pending, T.pending ? 'warn' : '') + '</div>' +
-      '<div class="cards">' + card('Reports issued in period', tat.reported) + card('Issued on time', tat.onTimePct === null ? '—' : tat.onTimePct + '%', tat.late ? 'warn' : 'pass') +
-      card('Average TAT (days)', tat.avgDays) + card('Longest TAT (days)', tat.maxDays) + card('Overdue now', d.overdue.length, d.overdue.length ? 'fail' : '') + '</div>' +
+      esc(fmtDate(d.from)) + (d.from !== d.to ? ' to ' + esc(fmtDate(d.to)) : '') + ' · click any figure for its samples</span></div>' +
+      '<div class="kpis">' +
+        kpi('Samples received', fmtNum(T.received), 'var(--brand)', D({}, {}, 'Received')) +
+        kpi('Tested', fmtNum(T.tested), 'var(--info)', D({ status: 'Reported' }, {}, 'Tested')) +
+        kpi('Pass', fmtNum(T.pass), 'var(--pass)', D({ status: 'Reported', result: 'Pass' }, {}, 'Passed')) +
+        kpi('Fail', fmtNum(T.fail), 'var(--fail)', D({ status: 'Reported', result: 'Fail' }, {}, 'Failed')) +
+        kpi('Results pending', fmtNum(T.pending), 'var(--warn)', D({}, { open: true }, 'Pending')) +
+        kpi('Rejected', fmtNum(T.rejected), 'var(--muted)', D({ status: 'Rejected' }, {}, 'Rejected')) +
+      '</div><div class="kpis">' +
+        kpi('Reports issued in period', fmtNum(tat.reported), 'var(--teal)', D({ from: '', to: '', status: 'Reported' }, issued, 'Reports issued')) +
+        kpi('Issued on time', tat.onTimePct === null ? '—' : tat.onTimePct + '%', tat.late ? 'var(--warn)' : 'var(--pass)', D({ from: '', to: '', status: 'Reported' }, issued, 'Reports issued'),
+          tat.late ? linkTo(D({ from: '', to: '', status: 'Reported' }, Object.assign({ late: true }, issued), 'Late reports'), fmtNum(tat.late) + ' late', 'bad') : 'none late') +
+        kpi('Average TAT (days)', tat.avgDays === null ? '—' : tat.avgDays, 'var(--info)') +
+        kpi('Longest TAT (days)', tat.maxDays === null ? '—' : tat.maxDays, 'var(--rev)') +
+        kpi('Overdue now', fmtNum(d.overdue.length), 'var(--fail)', drill({ overdue: true }, {}, here, 'Overdue now')) +
+      '</div>' +
       '<h3>By location (samples booked in the period)</h3><div class="table-wrap"><table><thead><tr><th>Location</th>' + typeHeads +
       '<th class="num">Total</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Pending</th><th class="num">Rejected</th></tr></thead><tbody>' +
       d.locations.map(function (l) {
-        return '<tr><td>' + esc(l.name) + ' <span class="muted small">(' + esc(l.code) + ')</span></td>' + d.types.map(function (t) { return '<td class="num">' + (l.byType[t.code] || 0) + '</td>'; }).join('') +
-          '<td class="num"><b>' + l.total + '</b></td><td class="num">' + l.pass + '</td><td class="num">' + (l.fail ? '<b style="color:var(--fail)">' + l.fail + '</b>' : 0) + '</td><td class="num">' + l.pending + '</td><td class="num">' + l.rejected + '</td></tr>';
+        var L0 = { locationCode: l.code };
+        return '<tr><td>' + esc(l.name) + ' <span class="muted small">(' + esc(l.code) + ')</span></td>' +
+          d.types.map(function (t) { return '<td class="num">' + n(l.byType[t.code] || 0, D({ locationCode: l.code, typeCode: t.code }, {}, l.name + ' · ' + t.name)) + '</td>'; }).join('') +
+          '<td class="num"><b>' + n(l.total, D(L0, {}, l.name)) + '</b></td><td class="num">' + n(l.pass, D(Object.assign({ status: 'Reported', result: 'Pass' }, L0), {}, 'Passed · ' + l.name)) +
+          '</td><td class="num">' + n(l.fail, D(Object.assign({ status: 'Reported', result: 'Fail' }, L0), {}, 'Failed · ' + l.name), true) +
+          '</td><td class="num">' + n(l.pending, D(L0, { open: true }, 'Pending · ' + l.name)) + '</td><td class="num">' + n(l.rejected, D(Object.assign({ status: 'Rejected' }, L0), {}, 'Rejected · ' + l.name)) + '</td></tr>';
       }).join('') +
-      '<tr class="total"><td>Total</td>' + d.types.map(function (t) { return '<td class="num">' + (T.byType[t.code] || 0) + '</td>'; }).join('') +
-      '<td class="num">' + T.tested + '</td><td class="num">' + T.pass + '</td><td class="num">' + T.fail + '</td><td class="num">' + T.pending + '</td><td class="num">' + T.rejected + '</td></tr>' +
+      '<tr class="total"><td>Total</td>' + d.types.map(function (t) { return '<td class="num">' + n(T.byType[t.code] || 0, D({ typeCode: t.code }, {}, t.name)) + '</td>'; }).join('') +
+      '<td class="num">' + fmtNum(T.tested) + '</td><td class="num">' + fmtNum(T.pass) + '</td><td class="num">' + fmtNum(T.fail) + '</td><td class="num">' + fmtNum(T.pending) + '</td><td class="num">' + fmtNum(T.rejected) + '</td></tr>' +
       '</tbody></table></div>';
     if (d.from !== d.to) {
       var long = d.daily.length > 62;
       html += '<h3 style="margin-top:16px">' + (long ? 'Month by month' : 'Day by day') + '</h3><div class="table-wrap"><table><thead><tr><th>' + (long ? 'Month' : 'Date') + '</th>' + typeHeads +
         '<th class="num">Received</th><th class="num">Rejected</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Reports issued</th></tr></thead><tbody>' +
         (long ? d.monthly : d.daily).map(function (r) {
-          return '<tr><td class="nowrap">' + esc(long ? r.label : fmtDate(r.date)) + '</td>' + d.types.map(function (t) { return '<td class="num">' + (r.byType[t.code] || 0) + '</td>'; }).join('') +
-            '<td class="num">' + r.received + '</td><td class="num">' + r.rejected + '</td><td class="num">' + r.pass + '</td><td class="num">' + r.fail + '</td><td class="num">' + r.reported + '</td></tr>';
+          var rf = long ? r.month + '-01' : r.date, rt = long ? monthEnd(r.month) : r.date, lab = long ? r.label : fmtDate(r.date);
+          var R0 = { from: rf < d.from ? d.from : rf, to: rt > d.to ? d.to : rt };
+          return '<tr><td class="nowrap">' + linkTo(D(R0, {}, lab), esc(lab)) + '</td>' +
+            d.types.map(function (t) { return '<td class="num">' + n(r.byType[t.code] || 0, D(Object.assign({ typeCode: t.code }, R0), {}, lab + ' · ' + t.name)) + '</td>'; }).join('') +
+            '<td class="num">' + n(r.received, D(R0, {}, lab)) + '</td><td class="num">' + n(r.rejected, D(Object.assign({ status: 'Rejected' }, R0), {}, 'Rejected · ' + lab)) +
+            '</td><td class="num">' + n(r.pass, D(Object.assign({ status: 'Reported', result: 'Pass' }, R0), {}, 'Passed · ' + lab)) +
+            '</td><td class="num">' + n(r.fail, D(Object.assign({ status: 'Reported', result: 'Fail' }, R0), {}, 'Failed · ' + lab), true) +
+            '</td><td class="num">' + n(r.reported, D({ from: '', to: '', status: 'Reported' }, { reportFrom: R0.from, reportTo: R0.to }, 'Reports issued · ' + lab)) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     }
     html += '<h3 style="margin-top:16px">Failed samples</h3>' + (d.failed.length ? '<div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Booked</th><th>Location</th><th>Type</th><th>Details</th><th>Results</th><th>Reported</th></tr></thead><tbody>' +
       d.failed.map(function (s) {
-        return '<tr><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) + '</td><td>' + esc(s.locationName) + '</td><td>' + esc(s.typeName) +
-          '</td><td>' + esc(s.details) + '</td><td>' + esc(s.resultText) + '</td><td class="nowrap">' + esc(fmtDate(s.reportingDate)) + '</td></tr>';
+        return '<tr class="clickable" data-open="' + esc(s.code) + '"><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) + '</td><td>' + esc(s.locationName) + '</td><td>' + esc(s.typeName) +
+          '</td><td>' + esc(s.details) + (s.sampleLocation ? '<div class="small muted">' + esc(s.sampleLocation) + '</div>' : '') + '</td><td>' + esc(s.resultText) + '</td><td class="nowrap">' + esc(fmtDate(s.reportingDate)) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">No failed samples.</div>');
     html += '<h3 style="margin-top:16px">Overdue right now (as of ' + esc(fmtDate(d.today)) + ')</h3>' + (d.overdue.length ? '<div class="table-wrap"><table><thead><tr><th>Sample code</th><th>Booked</th><th>Due</th><th>Location</th><th>Type</th><th>Details</th><th>Status</th></tr></thead><tbody>' +
       d.overdue.map(function (s) {
-        return '<tr><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) + '</td><td class="nowrap">' + esc(fmtDate(s.dueDate)) + '</td><td>' + esc(s.locationName) +
+        return '<tr class="clickable" data-open="' + esc(s.code) + '"><td class="mono nowrap">' + esc(s.code) + '</td><td class="nowrap">' + esc(fmtDate(s.bookingDate)) + '</td><td class="nowrap">' + esc(fmtDate(s.dueDate)) + '</td><td>' + esc(s.locationName) +
           '</td><td>' + esc(s.typeName) + '</td><td>' + esc(s.details) + '</td><td>' + statusBadge(s.status) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">Nothing overdue.</div>');
     return html + '</div>';

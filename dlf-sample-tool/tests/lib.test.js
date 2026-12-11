@@ -143,3 +143,34 @@ test('financial year range', () => {
   assert.deepEqual(fyRange('2026-06-15', 1), { kind: 'fy', from: '2026-01-01', to: '2026-12-31', label: 'FY 2026' });
   assert.equal(fyRange('2026-06-15', 'x').from, '2026-04-01', 'bad month falls back to April');
 });
+
+test('MIS figures: totals, previous period, trend, by location/type/parameter, turnaround, repeats', () => {
+  const S = (code, d, loc, type, fr, rep, due, where) => ({ code, bookingDate: d, locationCode: loc, locationName: 'Site ' + loc, typeCode: type, typeName: type === 'WT' ? 'Water' : 'Food',
+    status: fr ? 'Reported' : 'Booked', finalResult: fr || '', reportingDate: rep || '', dueDate: due || '', sampleLocation: where || '' });
+  const rows = [
+    S('a', '2026-04-02', 'A', 'WT', 'Pass', '2026-04-04', '2026-04-07', 'Tap 1'),
+    S('b', '2026-04-10', 'A', 'WT', 'Fail', '2026-04-17', '2026-04-15', 'tap 1 '),
+    S('c', '2026-05-03', 'A', 'WT', 'Fail', '2026-05-06', '2026-05-08', 'Tap 1'),
+    S('d', '2026-05-03', 'B', 'FD', 'Pass', '2026-05-05', '2026-05-08', 'Counter'),
+    S('e', '2026-05-20', 'B', 'FD', ''),                                    // not reported: not counted
+    S('p', '2026-03-15', 'A', 'WT', 'Pass', '2026-03-17', '2026-03-20')     // previous period
+  ];
+  const m = Lib.mis(rows, { from: '2026-04-01', to: '2026-05-31', locations: [{ code: 'A', name: 'Site A' }, { code: 'B', name: 'Site B' }, { code: 'C', name: 'Site C' }],
+    types: [{ code: 'FD', name: 'Food' }, { code: 'WT', name: 'Water' }], failParams: { b: [{ code: 'COLI', name: 'Coliform' }], c: [{ code: 'COLI', name: 'Coliform' }, { code: 'ECOLI', name: 'E. coli' }] } });
+  assert.deepEqual(m.totals, { tested: 4, pass: 2, fail: 2, rate: 50, prevTested: 1, change: 300 });
+  assert.deepEqual(m.prev, { from: '2026-01-30', to: '2026-03-31' });
+  assert.equal(m.trendUnit, 'day', '61 days → daily');
+  const m2 = Lib.mis(rows, { from: '2026-04-01', to: '2026-12-11', types: [], locations: [] });
+  assert.equal(m2.trendUnit, 'month');
+  assert.deepEqual(m2.trend.slice(0, 2).map((t) => [t.key, t.pass, t.fail, t.from, t.to]), [['2026-04', 1, 1, '2026-04-01', '2026-04-30'], ['2026-05', 1, 1, '2026-05-01', '2026-05-31']]);
+  assert.equal(m2.trend[m2.trend.length - 1].to, '2026-12-11', 'last month ends at the range end');
+  assert.deepEqual(m.byLocation.map((l) => [l.code, l.tested, l.rate]), [['A', 3, 33.3], ['B', 1, 100]], 'lowest pass rate first; untested locations left out');
+  assert.deepEqual([m.locationsCovered, m.locationsTotal], [2, 3]);
+  assert.deepEqual(m.byType.map((t) => t.code), ['FD', 'WT'], 'master order');
+  assert.deepEqual(m.byParam, [{ code: 'COLI', name: 'Coliform', count: 2 }, { code: 'ECOLI', name: 'E. coli', count: 1 }]);
+  assert.deepEqual(m.reports, { issued: 4, onTime: 3, late: 1, onTimePct: 75, avgDays: 3.5 });
+  assert.deepEqual(m.tat.map((b) => b.count), [2, 1, 0, 1]);
+  assert.deepEqual(m.repeats.map((r) => [r.locationCode, r.sampleLocation, r.fails]), [['A', 'tap 1', 2]], 'same place despite case/spaces');
+  assert.deepEqual(m.matrix.map((r) => [r.code, r.cells.WT && r.cells.WT.rate, r.cells.FD && r.cells.FD.rate]), [['A', 33.3, undefined], ['B', undefined, 100]]);
+  assert.deepEqual(m.recentFailed, ['c', 'b']);
+});

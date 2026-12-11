@@ -77,6 +77,8 @@ function measure(env) {
     ['review list', () => env.ok(t, 'pendingReview', {})],
     ['summary: daily', () => env.ok(t, 'summary', { kind: 'daily', date: '2026-12-01' })],
     ['summary: yearly', () => env.ok(t, 'summary', { kind: 'yearly', date: '2026-06-01' })],
+    ['MIS: financial year', () => env.ok(t, 'mis', { kind: 'fy' })],
+    ['MIS: this month', () => env.ok(t, 'mis', { kind: 'month' })],
     ['test report (booking)', () => env.ok(t, 'testReport', { bookingId: last['Booking ID'] })],
     ['save results (1 sample)', () => env.ok(t, 'saveResults', { items: [{ code: booked.find((s) => s['Sample Type Code'] === 'WT')['Sample Code'], values: { COLI: { text: 'Absent' }, ECOLI: { text: 'Absent' } } }] })],
     ['approve (1 sample)', () => env.ok(t, 'approve', { items: [{ code: entered[0]['Sample Code'], finalResult: 'Pass' }] })],

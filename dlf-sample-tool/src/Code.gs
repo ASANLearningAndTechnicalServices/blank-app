@@ -15,7 +15,7 @@ var ROLES = ['Admin', 'Booking', 'Analyst', 'Reviewer', 'Reporting', 'Viewer', '
 /** A user whose only role is Booking sees the New Booking screen and nothing else. */
 var BOOKING_ONLY_ACTIONS = ['init', 'logout', 'changePassword', 'createBooking'];
 /** Customers see only reported samples of their own locations, without result values or reports. */
-var CUSTOMER_ACTIONS = ['init', 'logout', 'changePassword', 'dashboard', 'register', 'getSample'];
+var CUSTOMER_ACTIONS = ['init', 'logout', 'changePassword', 'dashboard', 'register', 'getSample', 'mis'];
 /** 'Results By' / 'Reviewed By' of samples imported from the old Booking DLF sheet. */
 var LEGACY_USER = 'old sheet';
 var STATUS = { BOOKED: 'Booked', ENTERED: 'Results Entered', REPORTED: 'Reported', REJECTED: 'Rejected' };
@@ -288,6 +288,7 @@ var ACTIONS = {
   importLegacyLocations: { roles: ['Admin'], fn: actImportLegacyLocations_ },
   importLegacyHistory: { roles: ['Admin'], fn: actImportLegacyHistory_ },
   printQueue: { roles: ['Reporting', 'Reviewer'], fn: actPrintQueue_ },
+  mis: { roles: null, fn: actMis_ },
   reportData: { roles: ['Reporting', 'Reviewer', 'Analyst', 'Viewer'], fn: actReportData_ },
   recordPrint: { roles: ['Reporting'], fn: actRecordPrint_ },
   markSent: { roles: ['Reporting'], fn: actMarkSent_ },
@@ -1052,8 +1053,14 @@ function customerSees_(user, locationCode) {
 }
 
 /** The fields a customer may see for a reported sample (no contact details, internal notes or result values). */
+/** Printed (certificate recorded), or issued under the old sheet: customers may then see the result values. */
+function printed_(s) {
+  return !!s.certificateNo || s.reviewedBy === LEGACY_USER;
+}
+
 function customerSample_(s) {
   return {
+    printed: printed_(s), archived: !!s.archived,
     code: s.code, bookingId: s.bookingId, bookingDate: s.bookingDate, locationCode: s.locationCode, locationName: s.locationName,
     company: s.company, typeCode: s.typeCode, typeName: s.typeName, category: s.category, details: s.details, sampleLocation: s.sampleLocation, quantity: s.quantity,
     unit: s.unit, packaging: s.packaging, batchNo: s.batchNo, mfgDate: s.mfgDate, expDate: s.expDate, collectedBy: s.collectedBy,
@@ -1189,12 +1196,28 @@ function actDashboard_(p, user) {
   }
   // Print counts cost three more columns, so only those who print get them.
   var prints = !!user && hasRole_(user, ['Reporting']);
-  return cached_('dash:' + version_('DATA_VERSION') + ':' + version_('SETTINGS_VERSION') + ':' + today + ':' + (prints ? 'p:' : '') + (props_().SPREADSHEET_ID || ''), 300,
-    function () { return dashboard_(today, prints); });
+  var period = ['today', 'week', 'month', 'fy'].indexOf(p && p.period) >= 0 ? p.period : 'today';
+  return cached_('dash:' + version_('DATA_VERSION') + ':' + version_('SETTINGS_VERSION') + ':' + today + ':' + period + ':' + (prints ? 'p:' : '') + (props_().SPREADSHEET_ID || ''), 300,
+    function () { return dashboard_(today, prints, period); });
 }
 
-function dashboard_(today, prints) {
-  var samples = sampleIndex_(['bookingDate', 'typeName', 'dueDate', 'status', 'finalResult', 'reportingDate'].concat(prints ? ['certificateNo', 'sentToDlf', 'reviewedBy'] : []));
+/** Range shown by the dashboard's period switch, and the range of its chart (today: the last 14 days). */
+function dashPeriod_(period, today) {
+  var r = period === 'week' ? Lib.periodRange('weekly', today) : period === 'month' ? Lib.periodRange('monthly', today)
+    : period === 'fy' ? Lib.fyRange(today, num_(setting_('Financial Year Start Month')) || 4) : Lib.periodRange('daily', today);
+  var range = { kind: period, from: r.from, to: r.to > today ? today : r.to, label: period === 'today' ? 'Today' : r.label };
+  range.chartFrom = period === 'today' ? Lib.addDays(today, -13) : range.from;
+  return range;
+}
+
+function dashboard_(today, prints, period) {
+  // type codes only: the screen already has the type names
+  var fields = ['bookingDate', 'typeCode', 'dueDate', 'status', 'finalResult', 'reportingDate'].concat(prints ? ['certificateNo', 'sentToDlf', 'reviewedBy'] : []);
+  var samples = sampleIndex_(fields);
+  var range = dashPeriod_(period || 'today', today);
+  // figures for the period reach back into archived years only if the period does (e.g. a week across 1 April)
+  var periodRows = samples;
+  if (archivedBefore_() && range.chartFrom < archivedBefore_()) periodRows = samples.concat(notLive_(samples, sampleIndex_(fields, null, null, ARCHIVE_TABS.Samples)));
   var month = today.slice(0, 7);
   var out = {
     today: today, bookedToday: 0, reportedToday: 0, pendingResults: 0, awaitingReview: 0, overdue: 0, dueToday: 0,
@@ -1203,13 +1226,45 @@ function dashboard_(today, prints) {
     archivable: 0, archiveCutoff: archiveCutoff_(),
     reportsToPrint: prints ? 0 : null, reportsNotSent: prints ? 0 : null
   };
+  // period figures (booking date in the period), the chart, and work in progress by sample type
+  out.period = range;
+  out.periodBooked = 0; out.periodTested = 0; out.periodPass = 0; out.periodFail = 0; out.periodReported = 0;
+  var bks = Lib.buckets(range.chartFrom, range.to), byKey = {};
+  var daily = bks.length && bks[0].from === bks[0].to;
+  out.series = bks.map(function (b) { var o = { key: b.key, label: b.label, from: b.from, to: b.to, booked: 0, pass: 0, fail: 0 }; byKey[b.key] = o; return o; });
+  out.seriesUnit = daily ? 'day' : 'month';
+  var wip = { results: {}, approval: {}, print: prints ? {} : null, overdue: {} }; // by sample type code
+  out.wip = wip;
+  periodRows.forEach(function (s) {
+    if (!s.bookingDate || s.status === STATUS.REJECTED) return;
+    if (s.bookingDate >= range.chartFrom && s.bookingDate <= range.to) {
+      var b = byKey[daily ? s.bookingDate : s.bookingDate.slice(0, 7)];
+      if (b) { b.booked++; if (s.status === STATUS.REPORTED && s.finalResult === 'Pass') b.pass++; if (s.status === STATUS.REPORTED && s.finalResult === 'Fail') b.fail++; }
+    }
+    if (s.bookingDate >= range.from && s.bookingDate <= range.to) {
+      out.periodBooked++;
+      if (s.status === STATUS.REPORTED && (s.finalResult === 'Pass' || s.finalResult === 'Fail')) {
+        out.periodTested++;
+        if (s.finalResult === 'Pass') out.periodPass++; else out.periodFail++;
+      }
+    }
+    if (s.status === STATUS.REPORTED && s.reportingDate >= range.from && s.reportingDate <= range.to) out.periodReported++;
+  });
+  out.periodRate = out.periodTested ? Math.round(out.periodPass / out.periodTested * 1000) / 10 : null;
+  var bump = function (o, k) { o[k] = (o[k] || 0) + 1; };
+  samples.forEach(function (s) {
+    if (s.status === STATUS.BOOKED) bump(wip.results, s.typeCode);
+    if (s.status === STATUS.ENTERED) bump(wip.approval, s.typeCode);
+    if (prints && awaitingPrint_(s)) bump(wip.print, s.typeCode);
+    if ((s.status === STATUS.BOOKED || s.status === STATUS.ENTERED) && s.dueDate && s.dueDate < today) bump(wip.overdue, s.typeCode);
+  });
   samples.forEach(function (s) {
     if (s.bookingDate && s.bookingDate < out.archiveCutoff && (s.status === STATUS.REPORTED || s.status === STATUS.REJECTED)) out.archivable++;
     if (s.bookingDate === today) out.bookedToday++;
     if (s.status === STATUS.REPORTED && s.reportingDate === today) out.reportedToday++;
     if (s.status === STATUS.BOOKED) {
       out.pendingResults++;
-      out.pendingByType[s.typeName] = (out.pendingByType[s.typeName] || 0) + 1;
+      out.pendingByType[s.typeCode] = (out.pendingByType[s.typeCode] || 0) + 1;
     }
     if (s.status === STATUS.ENTERED) out.awaitingReview++;
     if (prints && awaitingPrint_(s)) out.reportsToPrint++;
@@ -1399,6 +1454,23 @@ function archiveResultRowsOf_() {
     readColumns_(ARCHIVE_TABS.Results, ['Sample Code']).forEach(function (r) { (map[r['Sample Code']] = map[r['Sample Code']] || []).push(r._row); });
   }
   REQ_.aresRows = map;
+  return map;
+}
+
+/** Sample code → parameters that failed ({code, name}), from the Results tab (and its archive when asked). */
+function failParams_(withArchive) {
+  var key = withArchive ? 'failA' : 'fail';
+  REQ_.failp = REQ_.failp || {};
+  if (REQ_.failp[key]) return REQ_.failp[key];
+  var map = {};
+  var tabs = ['Results'].concat(withArchive && ss_().getSheetByName(ARCHIVE_TABS.Results) ? [ARCHIVE_TABS.Results] : []);
+  tabs.forEach(function (tab) {
+    readColumns_(tab, ['Sample Code', 'Parameter Code', 'Parameter', 'Result']).forEach(function (r) {
+      if (r.Result !== 'Fail') return;
+      (map[r['Sample Code']] = map[r['Sample Code']] || []).push({ code: r['Parameter Code'], name: r.Parameter });
+    });
+  });
+  REQ_.failp[key] = map;
   return map;
 }
 
@@ -1619,6 +1691,17 @@ function actListSamples_(p, user) {
   if (f.bookingId) fields.push('bookingId');
   if (f.overdue) fields.push('dueDate');
   if (f.open) fields.push('status');
+  // drill-down filters (from dashboard, Summary and MIS figures)
+  if (f.reportFrom || f.reportTo || f.late || f.tatMin !== undefined || f.tatMax !== undefined) fields.push('reportingDate');
+  if (f.dueFrom || f.dueTo || f.late) fields.push('dueDate');
+  if (f.dueFrom || f.dueTo || f.late || f.tatMin !== undefined || f.tatMax !== undefined) fields.push('status');
+  if (f.sampleLocation) fields.push('sampleLocation');
+  if (f.company) fields.push('company');
+  if (f.failedParam) { fields.push('status'); fields.push('finalResult'); }
+  fields = fields.filter(function (x, i, a) { return a.indexOf(x) === i; });
+  var num = function (v) { return v === undefined || v === null || v === '' ? null : Number(v); };
+  var tatMin = num(f.tatMin), tatMax = num(f.tatMax);
+  var whereLc = String(f.sampleLocation || '').trim().toLowerCase();
   if (q) ['code', 'details', 'category', 'bookingId', 'locationName', 'collectedBy', 'sampleLocation'].forEach(function (k) { if (fields.indexOf(k) < 0) fields.push(k); });
   var pool = span ? (span.first ? sampleIndex_(fields, span.first, span.last) : []) : sampleIndex_(fields);
   // Archived years are searched when the dates reach back into them, or when asked to.
@@ -1638,6 +1721,21 @@ function actListSamples_(p, user) {
     if (f.bookingId && s.bookingId !== f.bookingId) return false;
     if (f.overdue && !((s.status === STATUS.BOOKED || s.status === STATUS.ENTERED) && s.dueDate && s.dueDate < today)) return false;
     if (f.open && s.status !== STATUS.BOOKED && s.status !== STATUS.ENTERED) return false;
+    if (f.reportFrom && !(s.reportingDate >= f.reportFrom)) return false;
+    if (f.reportTo && !(s.reportingDate && s.reportingDate <= f.reportTo)) return false;
+    if ((f.dueFrom || f.dueTo) && s.status !== STATUS.BOOKED && s.status !== STATUS.ENTERED) return false;
+    if (f.dueFrom && !(s.dueDate >= f.dueFrom)) return false;
+    if (f.dueTo && !(s.dueDate && s.dueDate <= f.dueTo)) return false;
+    if (f.late && !(s.status === STATUS.REPORTED && s.dueDate && s.reportingDate > s.dueDate)) return false;
+    if (tatMin !== null || tatMax !== null) {
+      if (s.status !== STATUS.REPORTED || !s.reportingDate || !s.bookingDate) return false;
+      var days = Math.max(0, Lib.diffDays(s.bookingDate, s.reportingDate));
+      if (tatMin !== null && days < tatMin) return false;
+      if (tatMax !== null && days > tatMax) return false;
+    }
+    if (whereLc && String(s.sampleLocation || '').trim().toLowerCase() !== whereLc) return false;
+    if (f.company && s.company !== f.company) return false;
+    if (f.failedParam && !(s.finalResult === 'Fail' && (failParams_(withArchive)[s.code] || []).some(function (x) { return x.code === f.failedParam; }))) return false;
     if (q) {
       var hay = (s.code + ' ' + s.details + ' ' + s.category + ' ' + s.bookingId + ' ' + s.locationName + ' ' + s.collectedBy + ' ' + s.sampleLocation).toLowerCase();
       if (hay.indexOf(q) < 0) return false;
@@ -1657,7 +1755,8 @@ function actGetSample_(p, user) {
   var s = anySampleByCode_(p.code);
   if (user && isCustomer_(user)) {
     if (s.status !== STATUS.REPORTED || !customerSees_(user, s.locationCode)) throw new Error('Sample ' + p.code + ' not found.');
-    return { sample: customerSample_(s), results: [], specs: [], audit: [], customer: true };
+    var shown = printed_(s) ? publicResults_(resultsForSamples_([s])[s.code]) : [];
+    return { sample: customerSample_(s), results: shown, specs: [], audit: [], customer: true, valuesShown: printed_(s) };
   }
   var auditTab = s.archived ? ARCHIVE_TABS.Audit : 'Audit';
   var audit = [];
@@ -2006,11 +2105,10 @@ function summary_(range, today) {
 function actRegister_(p, user) {
   var m = getMasters_();
   var listed = actListSamples_(Object.assign({}, p, { limit: 3000 }), user);
-  if (user && isCustomer_(user)) {
-    listed.rows.forEach(function (s) { s.values = {}; });
-    return { total: listed.total, archiveSearched: listed.archiveSearched, params: [], rows: listed.rows, customer: true };
-  }
-  var res = resultsForSamples_(listed.rows);
+  var customer = user && isCustomer_(user);
+  // customers see result values only for reports already printed
+  var withValues = customer ? listed.rows.filter(function (s) { return s.printed; }) : listed.rows;
+  var res = resultsForSamples_(withValues);
   var used = {};
   listed.rows.forEach(function (s) { (res[s.code] || []).forEach(function (r) { used[r['Parameter Code']] = r.Parameter; }); });
   var params = m.parameters.filter(function (x) { return used[x.Code]; }).map(function (x) { return { code: x.Code, name: x.Name }; });
@@ -2019,7 +2117,7 @@ function actRegister_(p, user) {
     s.values = {};
     (res[s.code] || []).forEach(function (r) { s.values[r['Parameter Code']] = { display: r.Display, result: r.Result, unit: r.Unit }; });
   });
-  return { total: listed.total, archiveSearched: listed.archiveSearched, params: params, rows: listed.rows };
+  return { total: listed.total, archiveSearched: listed.archiveSearched, params: params, rows: listed.rows, customer: !!customer };
 }
 
 function actTestReport_(p) {
@@ -2248,6 +2346,74 @@ function actMarkSent_(p, user) {
     audit_(user.username, sent ? 'Report sent to DLF' : 'Report marked not sent', s.code, sent ? 'Certificate ' + s.certificateNo + ', sent on ' + on : 'Certificate ' + s.certificateNo);
   });
   return { changed: changed.length };
+}
+
+// ======================================================================================
+// MIS dashboard (customers: their own locations; staff: any company / location)
+// ======================================================================================
+function misRange_(p, today) {
+  var fyStart = num_(setting_('Financial Year Start Month')) || 4;
+  var kind = p.kind || 'fy';
+  var r;
+  if (kind === 'month') r = Lib.periodRange('monthly', today);
+  else if (kind === '3m') { var m = Lib.periodRange('monthly', today); r = { from: Lib.periodRange('monthly', Lib.addDays(Lib.addDays(m.from, -1).slice(0, 8) + '01', -1)).from, to: m.to }; r.label = 'Last 3 months'; }
+  else if (kind === 'custom') r = Lib.customRange(String(p.from || ''), String(p.to || ''));
+  else { kind = 'fy'; r = Lib.fyRange(today, fyStart); }
+  var to = r.to > today ? today : r.to;
+  return { kind: kind, from: r.from, to: to < r.from ? r.from : to, label: kind === 'month' ? 'This month (' + r.label + ')' : r.label };
+}
+
+function actMis_(p, user) {
+  p = p || {};
+  var today = today_();
+  var range = misRange_(p, today);
+  var customer = !!user && isCustomer_(user);
+  var m = getMasters_();
+  var locs = m.locations.filter(function (l) {
+    if (customer && !customerSees_(user, l.Code)) return false;
+    if (!customer && p.company && l.Company !== p.company) return false;
+    if (!customer && p.locationCode && l.Code !== p.locationCode) return false;
+    return true;
+  });
+  var scope = customer ? 'c:' + user.locations.join(',') : 's:' + (p.company || '') + ':' + (p.locationCode || '');
+  var key = ['mis', version_('DATA_VERSION'), version_('MASTERS_VERSION'), today, range.kind, range.from, range.to, scope, props_().SPREADSHEET_ID || ''].join(':');
+  var out = cached_(key, 300, function () {
+    var codes = {};
+    locs.forEach(function (l) { codes[l.Code] = true; });
+    var fields = ['bookingDate', 'locationCode', 'locationName', 'company', 'typeCode', 'typeName', 'status', 'finalResult', 'reportingDate', 'dueDate', 'sampleLocation'];
+    var prev = Lib.previousRange(range.from, range.to);
+    var index = sampleIndex_(fields);
+    var cut = archivedBefore_();
+    var withArchive = !!cut && range.from < cut; // the period itself reaches into archived years
+    if (withArchive) index = index.concat(notLive_(index, sampleIndex_(fields, null, null, ARCHIVE_TABS.Samples)));
+    // only the "vs previous period" count needs the archive: read just the columns it uses
+    else if (cut && prev.from < cut) index = index.concat(notLive_(index, sampleIndex_(['bookingDate', 'locationCode', 'status', 'finalResult'], null, null, ARCHIVE_TABS.Samples)));
+    // a location that left the masters still counts under its code
+    index = index.filter(function (s) { return codes[s.locationCode] || (!customer && !p.company && !p.locationCode); });
+    var anyFail = index.some(function (s) { return s.finalResult === 'Fail' && s.bookingDate >= range.from && s.bookingDate <= range.to; });
+    var res = Lib.mis(index, {
+      from: range.from, to: range.to,
+      locations: locs.filter(active_).map(function (l) { return { code: l.Code, name: l['Location Name'] }; }),
+      types: m.sampleTypes.filter(active_).map(function (t) { return { code: t.Code, name: t.Name }; }),
+      failParams: anyFail ? failParams_(withArchive) : {}
+    });
+    // recent failures: a few full rows, with which parameters failed (names only)
+    var fp = anyFail ? failParams_(withArchive) : {};
+    var full = res.recentFailed.length ? samplesByCodes_(res.recentFailed) : [];
+    res.recentFailed = res.recentFailed.map(function (c, i) {
+      var s = full[i] || anySampleByCode_(c);
+      return { code: s.code, bookingDate: s.bookingDate, reportingDate: s.reportingDate, locationCode: s.locationCode, locationName: s.locationName,
+        typeName: s.typeName, category: s.category, details: s.details, sampleLocation: s.sampleLocation, failed: (fp[s.code] || []).map(function (x) { return x.name; }) };
+    });
+    return res;
+  });
+  out.range = range;
+  out.customer = customer;
+  if (!customer) {
+    out.companies = m.locations.map(function (l) { return l.Company; }).filter(function (c, i, a) { return c && a.indexOf(c) === i; }).sort();
+    out.scope = { company: p.company || '', locationCode: p.locationCode || '' };
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ report details from the Drive formats

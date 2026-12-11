@@ -8,7 +8,9 @@ The app covers four areas:
 - **Reports:** each approved sample prints as a test report in the lab's own format for its sample type, with its certificate number and whether it was sent to the DLF team recorded. There is also a register you can search and export.
 - **Summaries:** daily, weekly, monthly, financial year, calendar year or a custom range, by location and sample type, with turnaround, failed samples and overdue samples.
 
-Customers (e.g. a club's chef or manager) can have their own login. They see only their locations' completed samples and a Pass/Fail dashboard (section 2).
+Customers (e.g. a club's chef or manager) can have their own login. They see only their locations' completed samples and an MIS dashboard with charts (sections 2 and 4b).
+
+Every screen opens with summary figures and charts. Every figure, bar, slice and table cell can be clicked to see the samples behind it (section 4b).
 
 **Where things live:** the Google Sheet *is* the database. The app writes every booking and result to it and reads everything back from it. This repository only stores the code you paste into Apps Script; no data is ever written here.
 
@@ -70,17 +72,16 @@ A test (`tests/upgrade.test.js`) runs the first version you pasted, creates user
 | **Reporting** | **Reports**: view all approved samples' test reports, see each in its format before printing, print (one or many), record the certificate number each was printed on, and mark reports as sent to the DLF team. Also sees Dashboard, Samples and Summary |
 | **Viewer** | Dashboard, Samples and Summary; sees each approved sample's test report on screen |
 | **Admin** | Everything, plus masters, users, settings, archiving, and reopening reported or rejected samples |
-| **Customer** | Only their own locations' **completed** (Reported) samples, and a dashboard of completed / Pass / Fail for this month and this financial year, by location, with recent failed samples |
+| **Customer** | Only their own locations' **completed** (Reported) samples, and the **MIS dashboard** of those locations (section 4b) |
 
 A user can hold several staff roles. Every staff role except Booking-only can see the dashboard, samples and reports. These limits are enforced on the server, not only hidden on screen.
 
 **Customer logins** are separate from staff: a Customer user has no other role. When creating one in **Users**, choose the locations they may see: *All*, or specific ones (at least one). A customer:
 
 - sees samples only once they are **Reported**. Pending, in-review and rejected samples are not shown.
-- sees each sample's details and its final Pass/Fail, but **not** the individual result values, history, test reports or summaries. The signed test report is still sent by the laboratory.
+- sees each sample's details and its final Pass/Fail. **Result values** (e.g. Coliform: Present) appear once the report has been printed, i.e. a certificate number is recorded; samples imported from the old sheet count as printed. Customers never see the history, the test report itself, the certificate number or the staff Summary. The signed test report is still sent by the laboratory.
 - can't book, edit, enter results or see other locations. The server enforces this, so it does not depend on what the screen hides.
 
-If customers should also see result values, that is a small change. Ask for it.
 
 ## 3. Daily workflow
 
@@ -120,6 +121,25 @@ Once a sample is reviewed and approved, it waits under **Reports → Show report
 **On screen.** Opening an approved sample (from Samples, Reports or Review → Approved reports) shows the same report, with its certificate number and sent status. Only Reporting users (and Admins) see the Print buttons.
 
 **Reopening** an approved sample (Admin) clears its certificate number and sent status, so the corrected report is printed again. The old numbers stay in the history. Samples imported from the old sheet were issued under the old process, so they are not listed as waiting to be printed. Customers never see reports.
+
+## 4b. Dashboards, MIS and drill-down
+
+**Click any figure.** Every headline figure, chart bar or slice, and table cell opens the **Samples** list with exactly the samples behind it. A trail at the top (e.g. *Dashboard › Failed · December 2026*) shows how you got there; click an earlier step to go back. Any filters that aren't on the Samples form (e.g. "Failed: Coliform Count" or a sample location) show as labels above it; **Clear these filters** removes them. Click a sample to see its details and test report. Opening Samples from the menu starts a fresh search.
+
+**Dashboard** (staff): a **Today / This week / This month / This FY** switch.
+- Six headline figures: booked, awaiting results, awaiting approval, reports to print (Reporting) or reports issued, overdue (with how many are due today), and pass rate.
+- A chart of samples booked, passed and failed by day (by month for the FY).
+- A *work in progress* table: stage × sample type.
+
+**MIS** (staff tab; for customers it is their dashboard): a **This month / Last 3 months / This FY / Custom** switch. Staff can also pick a client (company) and location.
+- **Headline figures:** samples tested (with % change vs the previous period of the same length), pass rate, failed, reports on time (with average days and late reports), locations covered, and repeat failures (the same sample location failing twice or more).
+- **Charts:** monthly (or daily) trend with pass-rate line, share by sample type, pass rate by location (lowest first), failures by parameter, and turnaround days.
+- **Tables:** location × sample type pass rates (green 98%+, amber 95–98%, red below), recent failures (which parameter failed), and the repeat-failure list.
+- **Print / PDF** prints the dashboard.
+
+The MIS counts completed (reported) samples by sampling date. Like the Summary, it is kept for 5 minutes after it is first opened, so repeat visits are quick.
+
+**Look.** Text uses the Inter font, with headings and large figures in Plus Jakarta Sans. Both are free Google fonts that load automatically. Colours mean the same everywhere: green pass, red fail, amber pending / to print, sky blue awaiting results, violet awaiting approval. Printed test reports keep Times New Roman, as in the Drive formats.
 
 ## 4. Pass/Fail limits (Masters → Parameters & Limits)
 
@@ -193,7 +213,7 @@ The template, number of digits and number reset (Never / Yearly / Monthly / Dail
 - **Turnaround:** reports *issued* in the period, the share issued by the due date, and the average and longest TAT.
 - **Lists:** failed samples, and samples overdue as of today.
 
-Summaries can be printed or exported as CSV. The **Samples** screen exports the full register with one column per parameter.
+Every figure in the Summary opens its samples (section 4b). Summaries can be printed or exported as CSV. The **Samples** screen exports the full register with one column per parameter.
 
 ## 7. Past data from the old "Booking DLF" sheet
 
